@@ -34,7 +34,7 @@ PERF_CTR_DEFINE(ParamodTimer);
 PERF_CTR_DEFINE(BWRWTimer);
 
 long DelayedEvalSize = 0;
-bool filter_generated = false;
+//bool filter_generated = false; // Moved to ccl_proofstate due to stat printing
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -654,7 +654,8 @@ static Clause_p insert_new_clauses(ProofState_p state, ProofControl_p control, b
 
    if (revive_children)
    {
-	   handles = state->aborted_store;
+	   state->unfrozen_count+=state->frozen_store->members;
+	   handles = state->frozen_store;
    }
    else
    {
@@ -664,17 +665,14 @@ static Clause_p insert_new_clauses(ProofState_p state, ProofControl_p control, b
    }
    while((handle = ClauseSetExtractFirst(handles)))
    {
-      /* printf("Inserting: ");
-         ClausePrint(stdout, handle, true);
-         printf("\n"); */
 
 	  if (filter_generated && !revive_children)
 	  {
 		 filter_child = EnigmaticLgbFilterGenerationCompute(control->enigma_gen_model, handle);
 		 if (filter_child)
 		 {
-			 //ClauseFree(handle);
-			 ClauseSetInsert(state->aborted_store, handle);
+			 ClauseSetInsert(state->frozen_store, handle);
+			 state->frozen_count++;
 			 continue;
 		 }
 	  }

@@ -247,11 +247,14 @@ double EnigmaticGenerationPredictParentsConcatLgb(Clause_p parent1, Clause_p par
 bool EnigmaticLgbFilterGenerationCompute(EnigmaticGenerationLgbParam_p local, Clause_p clause)
 {
 	double pred;
+	//double pred2;
 	bool res = false;
 
 	PStackPointer j = 0;
 	DerivationCode op;
-	Clause_p parent1, parent2;
+
+	Clause_p parent1 = NULL;
+	Clause_p parent2 = NULL;
 
 	local->init_fun(local);
 
