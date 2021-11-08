@@ -57,6 +57,7 @@ typedef enum
    OPT_FORCE_DERIV,
    OPT_RECORD_GIVEN_CLAUSES,
    OPT_TRAINING,
+   OPT_RECORD_WATCHLIST_VECTOR,
    OPT_RECORD_PARENT_CLAUSES,
    OPT_FILTER_GENERATED_CLAUSES,
    OPT_FILTER_GENERATED_THRESHOLD,
@@ -167,6 +168,7 @@ typedef enum
    OPT_SAT_NORMALIZE,
    OPT_SAT_DEC_LIMIT,
    OPT_WATCHLIST,
+   OPT_WATCHLIST_DIR,
    OPT_STATIC_WATCHLIST,
    OPT_WATCHLIST_NO_SIMPLIFY,
    OPT_FW_SUMBSUMPTION_AGGRESSIVE,
@@ -309,6 +311,14 @@ OptCell opts[] =
     " Implies --record-gcs. The argument is a binary or of the desired "
     "processig. Bit zero prints positive exampels. Bit 1 prints negative "
     "examples. Additional selectors will be added later."},
+
+   {OPT_RECORD_WATCHLIST_VECTOR,
+	'\0', "record-watchlist-vector",
+	NoArg, NULL,
+	"Record watchlist-state vector of seen watchlists for each given clause. "
+	"Use with --watchlist-dir. No watchlist strategies are needed. "
+	"Will be printed with training examples (if the option is set)."
+    "One intended use-case is where each watchlist is a proof."},
 
    {OPT_RECORD_PARENT_CLAUSES,
     '\0', "record-parent-clauses",
@@ -1284,6 +1294,13 @@ OptCell opts[] =
     " and the special clause type "
     "'watchlist' if you want to put watchlist clauses into the normal input"
     " stream. This is only supported for TPTP input formats."},
+
+   {OPT_WATCHLIST_DIR,
+	'\0', "watchlist-dir",
+	ReqArg, NULL,
+	"Read watchlists from a directory instead of a single file. Only "
+	"regular files inside the directory are considered (no recursive "
+	"search). Can not be used together with --watchlist."},
 
    {OPT_STATIC_WATCHLIST,
     '\0', "static-watchlist",

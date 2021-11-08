@@ -51,6 +51,7 @@ PERF_CTR_DEFINE(SatTimer);
 char              *outname = NULL;
 char              *watchlist_filename = NULL;
 char              *enigmaceo_filename = NULL;
+char              *watchlist_dirname = NULL;
 double            filter_generated_threshold;
 
 HeuristicParms_p  h_parms;
@@ -490,7 +491,10 @@ int main(int argc, char* argv[])
    }
 
    raw_clause_no = proofstate->axioms->members;
-   ProofStateLoadWatchlist(proofstate, watchlist_filename, parse_format);
+   ProofStateLoadWatchlist(proofstate,
+		   	   	   	   	   watchlist_filename,
+						   watchlist_dirname,
+						   parse_format);
 
    ClauseSetArchiveCopy(proofstate->ax_archive, proofstate->axioms);
    if(!h_parms->no_preproc)
@@ -960,6 +964,10 @@ CLState_p process_options(int argc, char* argv[])
             ProofObjectRecordsGCSelection = true;
             proc_training_data = CLStateGetIntArg(handle, arg);
             break;
+      case OPT_RECORD_WATCHLIST_VECTOR:
+    	  	PrintProofObject = MAX(1, PrintProofObject);
+    	  	ProofObjectRecordsGCSelection = true;
+			ProofObjectRecordsWLVector = true;
       case OPT_RECORD_PARENT_CLAUSES:
             PrintProofObject = MAX(1, PrintProofObject);
             ProofObjectRecordsGCSelection = true;
@@ -1609,6 +1617,9 @@ CLState_p process_options(int argc, char* argv[])
                watchlist_filename = arg;
             }
             break;
+      case OPT_WATCHLIST_DIR:
+    	  	watchlist_dirname = arg;
+    	    break;
       case OPT_WATCHLIST_NO_SIMPLIFY:
             h_parms->watchlist_simplify = false;
             break;

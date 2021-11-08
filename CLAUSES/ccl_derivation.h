@@ -205,6 +205,7 @@ typedef struct derivation_cell
 
 extern ProofObjectType PrintProofObject;
 extern bool            ProofObjectRecordsGCSelection;
+extern bool            ProofObjectRecordsWLVector;
 extern bool            ProofObjectRecordsParentClauses;
 
 

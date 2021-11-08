@@ -291,11 +291,23 @@ ProofState_p ProofStateAlloc(FunctionProperties free_symb_prop)
 
 void ProofStateLoadWatchlist(ProofState_p state,
                              char* watchlist_filename,
+							 char* watchlist_dirname,
                              IOFormat parse_format)
 {
    Scanner_p in;
 
    assert(state->watchlist);
+
+   if (watchlist_filename && watchlist_dirname)
+   {
+      Error("Options --watchlist and --watchlist-dir can not be used together.",
+         USAGE_ERROR);
+   }
+   if (ProofObjectRecordsWLVector && !watchlist_dirname)
+   {
+      Error("Option --record-proof-vector must be used together with --watchlist-dir.",
+         USAGE_ERROR);
+   }
 
    if(watchlist_filename)
    {
