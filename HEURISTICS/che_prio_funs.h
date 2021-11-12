@@ -32,8 +32,13 @@ Changes
 /*                    Data type declarations                           */
 /*---------------------------------------------------------------------*/
 
+#define PrioProofWatchPrec    10000  /* Multiplicator to translate 
+                                        watchlist relevance (0.0<r<1.0) to long */
+#define PrioProofWatchBase    (3*PrioProofWatchPrec)
+
 typedef EvalPriority (*ClausePrioFun)(Clause_p clause);
 
+//#define DEBUG_PROOF_WATCH
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */
@@ -76,8 +81,9 @@ EvalPriority PrioFunByPosLitNo(Clause_p clause);
 EvalPriority PrioFunByHornDist(Clause_p clause);
 EvalPriority PrioFunPreferWatchlist(Clause_p clause);
 EvalPriority PrioFunDeferWatchlist(Clause_p clause);
-
-
+EvalPriority PrioFunPreferProofWatch(Clause_p clause);
+EvalPriority PrioFunDeferProofWatch(Clause_p clause);
+EvalPriority PrioFunByAppVarNum(Clause_p clause);
 EvalPriority PrioFunByAppVarNum(Clause_p clause);
 EvalPriority PrioFunPreferAppVar(Clause_p clause);
 EvalPriority PrioFunPreferNonAppVar(Clause_p clause);

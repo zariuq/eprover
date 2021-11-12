@@ -138,6 +138,8 @@ typedef struct proofstatecell
       DerivationCompute() at the end of the proof search. */
    unsigned long gc_count;
    unsigned long gc_used_count;
+
+   NumTree_p     watch_progress;
 }ProofStateCell, *ProofState_p;
 
 typedef enum
@@ -163,6 +165,7 @@ typedef void (*ClauseProcessedCallback)(Clause_p, void*);
 ProofState_p ProofStateAlloc(FunctionProperties free_symb_prop);
 void         ProofStateLoadWatchlist(ProofState_p state,
                                      char* watchlist_filename,
+                                     char* watchlist_dirname,
                                      IOFormat parse_format);
 
 

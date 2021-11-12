@@ -126,6 +126,9 @@ Clause_p clause_copy_meta(Clause_p clause)
    handle->pred        = NULL;
    handle->succ        = NULL;
    handle->ext_weight  = clause->ext_weight;
+   handle->watch_proof       = clause->watch_proof;
+   handle->watch_relevance   = clause->watch_relevance;
+   handle->watch_proof_state = NumTreeCopy(clause->watch_proof_state);
 
    return handle;
 }
@@ -270,6 +273,9 @@ Clause_p EmptyClauseAlloc(void)
    handle->pred        = NULL;
    handle->succ        = NULL;
    handle->ext_weight  = 0.0;
+   handle->watch_proof       = -1;
+   handle->watch_relevance   = 0.0;
+   handle->watch_proof_state = NULL;
 
    return handle;
 }
@@ -696,6 +702,10 @@ void ClauseFree(Clause_p junk)
    if(junk->feature_vec)
    {
       FixedDArrayFree(junk->feature_vec);
+   }
+   if(junk->watch_proof_state)
+   {
+      NumTreeFree(junk->watch_proof_state);
    }
    ClauseCellFree(junk);
 }

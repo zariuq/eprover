@@ -24,6 +24,7 @@ Changes
 -----------------------------------------------------------------------*/
 
 #include "che_prio_funs.h"
+#include "ccl_proofwatch.h"
 
 
 /*---------------------------------------------------------------------*/
@@ -64,6 +65,8 @@ char* PrioFunNames[]=
    "ByHornDist",
    "PreferWatchlist",
    "DeferWatchlist",
+   "PreferProofWatch",
+   "DeferProofWatch",
    "PreferAppVar",
    "PreferNonAppVar",
    "ByAppVarNum",
@@ -105,12 +108,13 @@ static ClausePrioFun prio_fun_array[]=
    PrioFunByHornDist,
    PrioFunPreferWatchlist,
    PrioFunDeferWatchlist,
+   PrioFunPreferProofWatch,
+   PrioFunDeferProofWatch,
    PrioFunPreferAppVar,
    PrioFunPreferNonAppVar,
    PrioFunByAppVarNum,
    NULL
 };
-
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -1012,6 +1016,68 @@ EvalPriority PrioFunByHornDist(Clause_p clause)
 }
 
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferProofWatch()
+//
+//   Prefer watchlist-matchers of the most completed proofs.  This 
+//   implements selection from ProofWatch watchlist guidance paper:
+//
+//   Zarathustra Goertzel, Jan Jakubuv, Stephan Schulz, Josef Urban:
+//   ProofWatch: Watchlist Guidance for Large Theories in E. 
+//   ITP 2018: 270-288, https://doi.org/10.1007/978-3-319-94821-8\_16.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferProofWatch(Clause_p clause)
+{
+   assert(clause);
+
+   double wl = clause->watch_relevance;
+   long weight = (long)ClauseWeight(clause, 1,1,1,1,1,1,false);
+
+   if ((wl < ProofWatchAlpha) && ((wl/weight) < ProofWatchBeta))  
+   { 
+      wl = 0; 
+   };
+
+   EvalPriority prio = PrioProofWatchBase - (long)(PrioProofWatchPrec * wl); 
+
+#ifdef DEBUG_PROOF_WATCH
+   fprintf(GlobalOut, "# PROOFWATCH PRIORITY: prio=%ld; weight=%ld; clause=", prio, weight);
+   ClausePrint(GlobalOut, clause, true);
+   fprintf(GlobalOut, "\n");
+#endif
+
+   return prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunDeferProofWatch()
+//
+//   An inverse version of PreferProofWatch (probably useful only for 
+//   symmetry reasons).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunDeferProofWatch(Clause_p clause)
+{
+   assert(clause);
+
+   EvalPriority prio = PrioFunPreferProofWatch(clause);
+
+   return (PrioProofWatchBase + (PrioProofWatchBase - prio));
+}
 
 /*-----------------------------------------------------------------------
 //

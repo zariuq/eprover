@@ -31,6 +31,7 @@
 #include <cte_simpletypes.h>
 #include <cco_scheduling.h>
 #include <e_version.h>
+#include <ccl_proofwatch.h>
 
 
 /*---------------------------------------------------------------------*/
@@ -50,6 +51,7 @@ PERF_CTR_DEFINE(SatTimer);
 
 char              *outname = NULL;
 char              *watchlist_filename = NULL;
+char              *watchlist_dirname = NULL;
 char              *enigmaceo_filename = NULL;
 double            filter_generated_threshold;
 
@@ -490,7 +492,10 @@ int main(int argc, char* argv[])
    }
 
    raw_clause_no = proofstate->axioms->members;
-   ProofStateLoadWatchlist(proofstate, watchlist_filename, parse_format);
+   ProofStateLoadWatchlist(proofstate,
+                           watchlist_filename,
+                           watchlist_dirname,
+                           parse_format);
 
    ClauseSetArchiveCopy(proofstate->ax_archive, proofstate->axioms);
    if(!h_parms->no_preproc)
@@ -973,6 +978,10 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_FILTER_GENERATED_THRESHOLD:
             filter_generated_threshold = CLStateGetFloatArgCheckRange(handle, arg, 0, 1);
             break;
+      case OPT_TRAINING_PROOFWATCH:
+            PrintProofObject = MAX(1, PrintProofObject);
+            ProofObjectRecordsGCSelection = true;
+			ProofWatchRecordsProgress = true;
       case OPT_PCL_COMPRESSED:
             pcl_full_terms = false;
             break;
@@ -1614,6 +1623,20 @@ CLState_p process_options(int argc, char* argv[])
             break;
       case OPT_FW_SUMBSUMPTION_AGGRESSIVE:
             h_parms->forward_subsumption_aggressive = true;
+      case OPT_WATCHLIST_DIR:
+            watchlist_dirname = arg;
+            break;
+      case OPT_PROOFWATCH_INHERIT_RELEVANCE:
+            ProofWatchInheritsRelevance = true;
+            break;
+      case OPT_PROOFWATCH_DECAY:
+            ProofWatchDecay = CLStateGetFloatArg(handle, arg);
+            break;
+      case OPT_PROOFWATCH_ALPHA:
+            ProofWatchAlpha = CLStateGetFloatArg(handle, arg);
+            break;
+      case OPT_PROOFWATCH_BETA:
+            ProofWatchBeta = CLStateGetFloatArg(handle, arg);
             break;
       case OPT_NO_INDEXED_SUBSUMPTION:
             fvi_parms->cspec.features = FVINoFeatures;
