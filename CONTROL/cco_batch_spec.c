@@ -1,27 +1,25 @@
 /*-----------------------------------------------------------------------
 
-File  : cco_batch_spec.c
+  File  : cco_batch_spec.c
 
-Author: Stephan Schulz (schulz@eprover.org)
+  Author: Stephan Schulz (schulz@eprover.org)
 
-Contents
+  Contents
 
-  CASC-J5 batch specification file.
+  CASC-J5 and up batch specification file processing.
 
-  Copyright 2010 by the author.
+  Copyright 2010-2019 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Tue Jun 29 04:41:18 CEST 2010
 
-<1> Tue Jun 29 04:41:18 CEST 2010
-    New
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "cco_batch_spec.h"
+#include "cco_gproc_ctrl.h"
 
 
 
@@ -32,7 +30,7 @@ Changes
 char* BatchFilters[] =
 {
    "threshold010000",
-   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   "gf600_h_gu_R05_F100_L20000"  ,   /* Protokoll_X----_auto_sine17 */
    "gf120_h_gu_R02_F100_L20000"  ,   /* protokoll_X----_auto_sine13 */
    "gf200_gu_RUU_F100_L20000"    ,   /* protokoll_X----_auto_sine08 */
    "gf200_h_gu_R03_F100_L20000"  ,   /* protokoll_X----_auto_sine16 */
@@ -47,6 +45,68 @@ char* BatchFilters[] =
    NULL
 };
 
+char* BatchStrategies[] =
+{
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   NULL
+};
+
+char* BatchFiltersDiv[] =
+{
+   "threshold010000",
+   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   "gf120_h_gu_R02_F100_L20000"  ,   /* protokoll_X----_auto_sine13 */
+   "gf200_gu_RUU_F100_L20000"    ,   /* protokoll_X----_auto_sine08 */
+   "gf200_h_gu_R03_F100_L20000"  ,   /* protokoll_X----_auto_sine16 */
+   "gf120_h_gu_RUU_F100_L00100"  ,   /* protokoll_X----_auto_sine15 */
+   "gf500_h_gu_R04_F100_L20000"  ,   /* protokoll_X----_auto_sine11 */
+   "gf150_gu_RUU_F100_L20000"    ,   /* protokoll_X----_auto_sine04 */
+   "gf120_h_gu_RUU_F100_L00500"  ,   /* protokoll_X----_auto_sine12 */
+   "gf120_gu_RUU_F100_L01000"    ,   /* protokoll_X----_auto_sine21 */
+   "gf120_gu_R02_F100_L20000"    ,   /* protokoll_X----_auto_sine03 */
+   "gf500_gu_R04_F100_L20000"    ,   /* protokoll_X----_auto_sine01 */
+   "gf600_gu_R05_F100_L20000"    ,   /* protokoll_X----_auto_sine07 */
+   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   "gf600_h_gu_R05_F100_L20000"  ,   /* protokoll_X----_auto_sine17 */
+   NULL
+};
+
+
+char* BatchStrategiesDiv[] =
+{
+   "--auto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "--satauto-schedule --assume-incompleteness",
+   "-xAutoSched2 -tAutoSched2 --assume-incompleteness",
+   "-xAutoSched3 -tAutoSched3 --assume-incompleteness",
+   "-xAutoSched4 -tAutoSched4 --assume-incompleteness",
+   "-xAutoSched5 -tAutoSched5 --assume-incompleteness",
+   NULL
+};
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -56,54 +116,6 @@ char* BatchFilters[] =
 /*---------------------------------------------------------------------*/
 /*                         Internal Functions                          */
 /*---------------------------------------------------------------------*/
-
-
-/*-----------------------------------------------------------------------
-//
-// Function: do_proof()
-//
-//   Re-run e as eproof and return the result.
-//
-// Global Variables:
-//
-// Side Effects    :
-//
-/----------------------------------------------------------------------*/
-
-void do_proof(DStr_p res, char *exec, char *pexec,
-              char* extra_options, long cpu_limit, char* file)
-{
-   DStr_p         cmd = DStrAlloc();
-   char           line[180];
-   char           *l;
-   FILE           *fp;
-
-   DStrAppendStr(cmd, exec);
-   DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, extra_options);
-   DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, E_OPTIONS);
-   DStrAppendInt(cmd, cpu_limit);
-   DStrAppendStr(cmd, " -l4 ");
-   DStrAppendStr(cmd, file);
-   DStrAppendStr(cmd, "|");
-   DStrAppendStr(cmd, pexec);
-   DStrAppendStr(cmd, " -f --competition-framing --tstp-out ");
-
-   /* fprintf(GlobalOut, "# Running %s\n", DStrView(cmd)); */
-   fp = popen(DStrView(cmd), "r");
-   if(!fp)
-   {
-      TmpErrno = errno;
-      SysError("Cannot start eproof subprocess", SYS_ERROR);
-   }
-   while((l=fgets(line, 180, fp)))
-   {
-      DStrAppendStr(res, l);
-   }
-   pclose(fp);
-   DStrFree(cmd);
-}
 
 
 /*-----------------------------------------------------------------------
@@ -120,6 +132,7 @@ void do_proof(DStr_p res, char *exec, char *pexec,
 
 EPCtrl_p batch_create_runner(StructFOFSpec_p ctrl,
                              char *executable,
+                             char* options,
                              char* extra_options,
                              long cpu_time,
                              AxFilter_p ax_filter)
@@ -132,27 +145,30 @@ EPCtrl_p batch_create_runner(StructFOFSpec_p ctrl,
    PStack_p cspec = PStackAlloc();
    PStack_p fspec = PStackAlloc();
 
-   fprintf(GlobalOut, "# Filtering for ");
+   fprintf(GlobalOut, COMCHAR" Filtering for ");
    AxFilterPrint(GlobalOut, ax_filter);
    fprintf(GlobalOut, " (%lld)\n", GetSecTimeMod());
    StructFOFSpecGetProblem(ctrl,
                            ax_filter,
                            cspec,
                            fspec);
-   /* fprintf(GlobalOut, "# Spec has %d clauses and %d formulas (%lld)\n",
-      PStackGetSP(cspec), PStackGetSP(fspec), GetSecTimeMod()); */
+   fprintf(GlobalOut, COMCHAR" Spec has %ld clauses and %ld formulas (%lld)\n",
+           PStackGetSP(cspec), PStackGetSP(fspec), GetSecTimeMod());
 
    file = TempFileName();
    fp   = SecureFOpen(file, "w");
+
+   SigPrintTypeDeclsTSTP(fp, ctrl->terms->sig);
    PStackClausePrintTSTP(fp, cspec);
    PStackFormulaPrintTSTP(fp, fspec);
    SecureFClose(fp);
-
-   /* fprintf(GlobalOut, "# Written new problem (%lld)\n",
-    * GetSecTimeMod()); */
+   //printf(COMCHAR" ====== Writing filtered file===========\n");
+   //FilePrint(stdout, file);
+   //printf(COMCHAR" =======Filtered file written===========\n");
+   fprintf(GlobalOut, COMCHAR" Written new problem (%lld)\n", GetSecTimeMod());
 
    AxFilterPrintBuf(name, 320, ax_filter);
-   pctrl = ECtrlCreate(executable, name, extra_options, cpu_time, file);
+   pctrl = ECtrlCreateGeneric(executable, name, options, extra_options, cpu_time, file);
 
    PStackFree(cspec);
    PStackFree(fspec);
@@ -237,6 +253,83 @@ void print_op_line(FILE* out, BatchSpec_p spec, BOOutputType state)
       fprintf(out, " ListOfFOF");
    }
 }
+
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: abstract_to_concrete()
+//
+//   Replace the * in an abstract name by the variant and append the
+//   ending. Ignores everything after * in name. The result is
+//   returned and must be freed by the caller.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations.
+//
+/----------------------------------------------------------------------*/
+
+char* abstract_to_concrete(char* name, char* variant, char* postfix)
+{
+   char *res;
+   DStr_p buffer = DStrAlloc();
+
+   for(; *name && *name!='*'; name++)
+   {
+      DStrAppendChar(buffer, *name);
+   }
+   DStrAppendStr(buffer, variant);
+   DStrAppendStr(buffer, postfix);
+
+   res = DStrCopy(buffer);
+   DStrFree(buffer);
+
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: concrete_batch_struct_FOF_spec_init()
+//
+//   Initialise a StructFOFSpecCell for the concrete problems encoded
+//   in *variant.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+void concrete_batch_struct_FOF_spec_init(BatchSpec_p spec,
+                                         StructFOFSpec_p ctrl,
+                                         char *default_dir,
+                                         char *variant)
+{
+   PStack_p abstract_includes;
+   long i;
+
+   abstract_includes = spec->includes;
+   spec->includes = PStackAlloc();
+   for(i=0; i<PStackGetSP(abstract_includes); i++)
+   {
+      PStackPushP(spec->includes,
+                  abstract_to_concrete(PStackElementP(abstract_includes,i),
+                                       variant,
+                                       ".ax"));
+   }
+   //BatchSpecPrint(GlobalOut, spec);
+   BatchStructFOFSpecInit(spec, ctrl, default_dir);
+   for(i=0; i<PStackGetSP(spec->includes); i++)
+   {
+      char* tmp = PStackPopP(spec->includes);
+      FREE(tmp);
+   }
+   PStackFree(spec->includes);
+   spec->includes = abstract_includes;
+}
+
 
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
@@ -443,6 +536,7 @@ BatchSpec_p BatchSpecParse(Scanner_p in, char* executable,
    {
       dummy = ParseBasicInclude(in);
       PStackPushP(handle->includes, dummy);
+      printf(COMCHAR" Accepted %s for parsing\n", dummy);
    }
 
    /* This is ugly! Fix the LTB format! */
@@ -469,13 +563,15 @@ BatchSpec_p BatchSpecParse(Scanner_p in, char* executable,
 //
 /----------------------------------------------------------------------*/
 
-long BatchStructFOFSpecInit(BatchSpec_p spec, StructFOFSpec_p ctrl)
+long BatchStructFOFSpecInit(BatchSpec_p spec,
+                            StructFOFSpec_p ctrl,
+                            char *default_dir)
 {
    long res;
 
-   res = StructFOFSpecParseAxioms(ctrl, spec->includes, spec->format);
-   StructFOFSpecInitDistrib(ctrl);
-
+   res = StructFOFSpecParseAxioms(ctrl, spec->includes, spec->format, default_dir);
+   StructFOFSpecInitDistrib(ctrl, false);
+   //GenDistribPrint(stdout, ctrl->f_distrib, 10);
    return res;
 }
 
@@ -495,15 +591,18 @@ long BatchStructFOFSpecInit(BatchSpec_p spec, StructFOFSpec_p ctrl)
 /----------------------------------------------------------------------*/
 
 void StructFOFSpecAddProblem(StructFOFSpec_p ctrl,
-                            ClauseSet_p clauses,
-                            FormulaSet_p formulas)
+                             ClauseSet_p clauses,
+                             FormulaSet_p formulas,
+                             bool trim)
 {
-   GenDistribSizeAdjust(ctrl->f_distrib, ctrl->sig);
+   GenDistribSizeAdjust(ctrl->f_distrib, ctrl->terms->sig);
+   TBGCRegisterClauseSet(ctrl->terms, clauses);
    PStackPushP(ctrl->clause_sets, clauses);
+   TBGCRegisterFormulaSet(ctrl->terms, formulas);
    PStackPushP(ctrl->formula_sets, formulas);
 
    GenDistribAddClauseSet(ctrl->f_distrib, clauses, 1);
-   GenDistribAddFormulaSet(ctrl->f_distrib, formulas, 1);
+   GenDistribAddFormulaSet(ctrl->f_distrib, formulas, trim, 1);
 }
 
 
@@ -512,7 +611,8 @@ void StructFOFSpecAddProblem(StructFOFSpec_p ctrl,
 // Function: StructFOFSpecBacktrackToSpec()
 //
 //   Backtrack the state to the spec state, i.e. backtrack the
-//   frequency count and free the extra clause sets.
+//   frequency count and free the extra clause sets. Also backtracks
+//   the signature to forget all new symbols.
 //
 // Global Variables: -
 //
@@ -531,13 +631,19 @@ void StructFOFSpecBacktrackToSpec(StructFOFSpec_p ctrl)
    GenDistribBacktrackFormulaSets(ctrl->f_distrib,
                                   ctrl->formula_sets,
                                   ctrl->shared_ax_sp);
-    while(PStackGetSP(ctrl->clause_sets)>ctrl->shared_ax_sp)
-    {
-       clauses = PStackPopP(ctrl->clause_sets);
-       ClauseSetFree(clauses);
-       formulas = PStackPopP(ctrl->formula_sets);
-       FormulaSetFree(formulas);
-    }
+   while(PStackGetSP(ctrl->clause_sets)>ctrl->shared_ax_sp)
+   {
+      clauses = PStackPopP(ctrl->clause_sets);
+      GCDeregisterClauseSet(ctrl->terms->gc, clauses);
+      ClauseSetFree(clauses);
+      formulas = PStackPopP(ctrl->formula_sets);
+      GCDeregisterFormulaSet(ctrl->terms->gc, formulas);
+      FormulaSetFree(formulas);
+   }
+   TBGCCollect(ctrl->terms);
+   SigBacktrack(ctrl->terms->sig, ctrl->shared_ax_f_count);
+
+   problemType = PROBLEM_NOT_INIT;
 }
 
 
@@ -571,6 +677,8 @@ long StructFOFSpecGetProblem(StructFOFSpec_p ctrl,
                             ax_filter,
                             res_clauses,
                             res_formulas);
+         //printf(COMCHAR" AFGSinE selected %ld/%ld clauses/formulas\n",
+         //PStackGetSP(res_clauses), PStackGetSP(res_formulas));
          break;
    case AFThreshold:
          res = SelectThreshold(ctrl->clause_sets,
@@ -578,6 +686,12 @@ long StructFOFSpecGetProblem(StructFOFSpec_p ctrl,
                                ax_filter,
                                res_clauses,
                                res_formulas);
+         break;
+   case AFLambdaDefines:
+         res = SelectDefinitions(ctrl->clause_sets,
+                                ctrl->formula_sets,
+                                res_clauses,
+                                res_formulas);
          break;
    default:
          assert(false && "Unknown AxFilter type");
@@ -610,61 +724,51 @@ bool BatchProcessProblem(BatchSpec_p spec,
                          ClauseSet_p cset,
                          FormulaSet_p fset,
                          FILE* out,
-                         int sock_fd)
+                         int sock_fd,
+                         bool interactive)
 {
    bool res = false;
    EPCtrl_p handle;
    EPCtrlSet_p procs = EPCtrlSetAlloc();
-   long long start, secs, used, now, remaining;
+   long long start, end, used, now, remaining;
    AxFilterSet_p filters = AxFilterSetCreateInternal(AxFilterDefaultSet);
    int i;
-   char* answers = spec->res_answer==BONone?"":"--conjectures-are-questions";
+   char* answers = spec->res_answer==BONone ?"" : "--conjectures-are-questions";
 
    start = GetSecTime();
 
    StructFOFSpecAddProblem(ctrl,
-                          cset,
-                          fset);
+                           cset,
+                           fset,
+                           false);
 
-   secs = GetSecTime();
-   handle = batch_create_runner(ctrl, spec->executable,
-                                answers,
-                                wct_limit,
-                                AxFilterSetFindFilter(filters,
-                                                      BatchFilters[0]));
+   start = GetSecTime();
+   end   = start+wct_limit;
+   i=0;
 
-   EPCtrlSetAddProc(procs, handle);
-
-   i=1;
-   while(((used = (GetSecTime()-secs)) < (wct_limit/2)) &&
-         BatchFilters[i])
+   while(!res && GetSecTime()<=end)
    {
-      handle = batch_create_runner(ctrl, spec->executable,
-                                   answers,
-                                   wct_limit,
-                                   AxFilterSetFindFilter(filters,
-                                                         BatchFilters[i]));
-      EPCtrlSetAddProc(procs, handle);
-      i++;
-   }
-   AxFilterSetFree(filters);
-
-
-   handle = NULL;
-   while(!EPCtrlSetEmpty(procs))
-   {
+      while(BatchFilters[i] &&
+            (EPCtrlSetCardinality(procs)<MAX_CORES) &&
+            ((now=GetSecTime())<=end))
+      {
+         used = now-start;
+         handle = batch_create_runner(ctrl, spec->executable,
+                                      BatchStrategies[i],
+                                      answers,
+                                      MIN((wct_limit+1)/2, wct_limit-used),
+                                      AxFilterSetFindFilter(filters,
+                                                            BatchFilters[i]));
+         EPCtrlSetAddProc(procs, handle);
+         i++;
+      }
       handle = EPCtrlSetGetResult(procs, true);
       if(handle)
       {
          break;
       }
-      now = GetSecTime();
-      used = now - start;
-      if(!(used < wct_limit))
-      {
-         break;
-      }
    }
+
    if(handle)
    {
       fprintf(GlobalOut, "%s for %s\n", PRResultTable[handle->result], jobname);
@@ -673,46 +777,51 @@ bool BatchProcessProblem(BatchSpec_p spec,
       used = now - handle->start_time;
       remaining = handle->prob_time - used;
       fprintf(GlobalOut,
-              "# Solution found by %s (started %lld, remaining %lld)\n",
+              COMCHAR" Solution found by %s (started %lld, remaining %lld)\n",
               handle->name, handle->start_time, remaining);
       if(out!=GlobalOut)
       {
          if(sock_fd != -1)
          {
-           TCPStringSendX(sock_fd, DStrView(handle->output));
+            TCPStringSendX(sock_fd, DStrView(handle->output));
          }
          else
          {
-           fprintf(out, "%s", DStrView(handle->output));
-           fflush(out);
+            fprintf(out, "%s for %s\n", PRResultTable[handle->result], jobname);
+            fprintf(out, "%s", DStrView(handle->output));
+            fflush(out);
          }
 
       }
-      fprintf(GlobalOut, "%s", DStrView(handle->output));
+      if(interactive)
+      {
+         fprintf(GlobalOut, "%s", DStrView(handle->output));
+      }
    }
    else
    {
-      fprintf(GlobalOut, "# SZS status GaveUp for %s\n", jobname);
+      fprintf(GlobalOut, COMCHAR" SZS status GaveUp for %s\n", jobname);
       if(out!=GlobalOut)
       {
 
-        char buffer[256];
-        sprintf(buffer, "# SZS status GaveUp for %s\n", jobname);
-        if(sock_fd != -1)
-        {
-          TCPStringSendX(sock_fd, buffer);
-        }
-        else
-        {
-          fprintf(out, "%s", buffer);
-          fflush(out);
-        }
+         char buffer[512];
+         sprintf(buffer, COMCHAR" SZS status GaveUp for %s\n", jobname);
+         if(sock_fd != -1)
+         {
+            TCPStringSendX(sock_fd, buffer);
+         }
+         else
+         {
+            fprintf(out, "%s", buffer);
+            fflush(out);
+         }
       }
    }
 
    StructFOFSpecBacktrackToSpec(ctrl);
    /* cset and fset are freed in Backtrack */
 
+   AxFilterSetFree(filters);
    EPCtrlSetFree(procs, true);
 
    return res;
@@ -735,9 +844,10 @@ bool BatchProcessProblem(BatchSpec_p spec,
 /----------------------------------------------------------------------*/
 
 bool BatchProcessFile(BatchSpec_p spec,
-                         long wct_limit,
-                         StructFOFSpec_p ctrl,
-                         char* source, char* dest)
+                      long wct_limit,
+                      StructFOFSpec_p ctrl,
+                      char* default_dir,
+                      char* source, char* dest)
 {
    bool res = false;
    Scanner_p in;
@@ -745,12 +855,13 @@ bool BatchProcessFile(BatchSpec_p spec,
    FormulaSet_p fset;
    FILE* fp;
 
+   //fprintf(GlobalOut, "\n"COMCHAR" Processing %s -> %s\n", source, dest);
+   //fprintf(GlobalOut, COMCHAR" SZS status Started for %s\n", source);
+   //fflush(GlobalOut);
 
-   fprintf(GlobalOut, "\n# Processing %s -> %s\n", source, dest);
-   fprintf(GlobalOut, "# SZS status Started for %s\n", source);
-   fflush(GlobalOut);
-
-   in = CreateScanner(StreamTypeFile, source, true, NULL);
+   in = CreateScanner(StreamTypeFile, source, true, default_dir, true);
+   //printf(COMCHAR" Scanner for '%s' created\n", source);
+   fflush(stdout);
    ScannerSetFormat(in, TSTPFormat);
 
    dummy = ClauseSetAlloc();
@@ -771,11 +882,12 @@ bool BatchProcessFile(BatchSpec_p spec,
                              dummy,
                              fset,
                              fp,
-                             -1);
+                             -1,
+                             false);
    SecureFClose(fp);
 
-   fprintf(GlobalOut, "# SZS status Ended for %s\n\n", source);
-   fflush(GlobalOut);
+   //fprintf(GlobalOut, COMCHAR" SZS status Ended for %s\n\n", source);
+   //fflush(GlobalOut);
 
    return res;
 }
@@ -795,7 +907,8 @@ bool BatchProcessFile(BatchSpec_p spec,
 /----------------------------------------------------------------------*/
 
 long BatchProcessProblems(BatchSpec_p spec, StructFOFSpec_p ctrl,
-                          long total_wtc_limit, char* dest_dir)
+                          long total_wtc_limit, char* default_dir,
+                          char* dest_dir)
 {
    long res = 0;
    PStackPointer i;
@@ -828,7 +941,7 @@ long BatchProcessProblems(BatchSpec_p spec, StructFOFSpec_p ctrl,
       {
          wct_limit = spec->per_prob_limit;
       }
-      /* printf("######### Remaining %d probs, %ld secs, limit %ld\n",
+      /* printf(COMCHAR"######## Remaining %d probs, %ld secs, limit %ld\n",
          sp-i, rest, wct_limit); */
 
       DStrReset(dest_name);
@@ -842,6 +955,7 @@ long BatchProcessProblems(BatchSpec_p spec, StructFOFSpec_p ctrl,
       if(BatchProcessFile(spec,
                           wct_limit,
                           ctrl,
+                          default_dir,
                           PStackElementP(spec->source_files, i),
                           DStrView(dest_name)))
       {
@@ -887,18 +1001,18 @@ void BatchProcessInteractive(BatchSpec_p spec,
    {
       DStrReset(input);
 
-      fprintf(fp, "# Enter job, 'help' or 'quit', followed by 'go.' on a line of its own:\n");
+      fprintf(fp, COMCHAR" Enter job, 'help' or 'quit', followed by 'go.' on a line of its own:\n");
       fflush(fp);
       if(!ReadTextBlock(input, stdin, "go.\n"))
       {
-         fprintf(fp, "# Error: Read failed (probably EOF)\n");
+         fprintf(fp, COMCHAR" Error: Read failed (probably EOF)\n");
          break;
       }
 
       in = CreateScanner(StreamTypeUserString,
                          DStrView(input),
                          true,
-                         NULL);
+                         NULL, true);
       ScannerSetFormat(in, TSTPFormat);
       if(TestInpId(in, "quit"))
       {
@@ -907,13 +1021,13 @@ void BatchProcessInteractive(BatchSpec_p spec,
       else if(TestInpId(in, "help"))
       {
          fprintf(fp, "\
-# Enter a job, 'help' or 'quit'. Finish any action with 'go.' on a line\n\
-# of its own. A job consists of an optional job name specifier of the\n\
-# form 'job <ident>.', followed by a specification of a first-order\n\
-# problem in TPTP-3 syntax (including any combination of 'cnf', 'fof' and\n\
-# 'include' statements. The system then tries to solve the specified\n\
-# problem (including the constant background theory) and prints the\n\
-# results of this attempt.\n");
+"COMCHAR" Enter a job, 'help' or 'quit'. Finish any action with 'go.' on a line\n\
+"COMCHAR" of its own. A job consists of an optional job name specifier of the\n\
+"COMCHAR" form 'job <ident>.', followed by a specification of a first-order\n\
+"COMCHAR" problem in TPTP-3 syntax (including any combination of 'cnf', 'fof' and\n\
+"COMCHAR" 'include' statements. The system then tries to solve the specified\n\
+"COMCHAR" problem (including the constant background theory) and prints the\n\
+"COMCHAR" results of this attempt.\n");
       }
       else
       {
@@ -929,7 +1043,7 @@ void BatchProcessInteractive(BatchSpec_p spec,
          {
             DStrAppendStr(jobname, "unnamed_job");
          }
-         fprintf(fp, "\n# Processing started for %s\n", DStrView(jobname));
+         fprintf(fp, "\n"COMCHAR" Processing started for %s\n", DStrView(jobname));
 
          dummy = ClauseSetAlloc();
          fset = FormulaSetAlloc();
@@ -946,13 +1060,167 @@ void BatchProcessInteractive(BatchSpec_p spec,
                                    dummy,
                                    fset,
                                    fp,
-                                   -1);
-         fprintf(fp, "\n# Processing finished for %s\n\n", DStrView(jobname));
+                                   -1,
+                                   true);
+         fprintf(fp, "\n"COMCHAR" Processing finished for %s\n\n", DStrView(jobname));
       }
       DestroyScanner(in);
    }
    DStrFree(jobname);
    DStrFree(input);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: BatchProcessVariants()
+//
+//    Try to solve the abstract problems in spec by going through the
+//    concrete variants indicated by variants.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+void BatchProcessVariants(BatchSpec_p spec, char* variants[], char* provers[],
+                          long start, char* default_dir, char* outdir)
+{
+   StructFOFSpec_p ctrl;
+   long variant,
+      solved_count,
+      var_count,
+      prob_count,
+      concrete_prob_count,
+      i,
+      now,
+      remaining,
+      per_prob_time;
+   PDArray_p solved = PDIntArrayAlloc(10,0);
+   char      *abstract_name, *concrete_name;
+   DStr_p dest_name = DStrAlloc();
+   bool success;
+   char* save_exec;
+
+   solved_count = 0;
+   prob_count   = PStackGetSP(spec->source_files);
+   var_count    = StringArrayCardinality(variants);
+
+   concrete_prob_count = prob_count*var_count;
+   fprintf(GlobalOut,
+           COMCHAR" Initial: %ld abstract problems, %ld variants, %ld concrete problems\n",
+           prob_count, var_count, concrete_prob_count);
+   for(variant = 0; variants[variant]; variant++)
+   {
+      now = GetSecTime();
+      save_exec = spec->executable;
+      spec->executable = provers[variant];
+      remaining = spec->total_wtc_limit-(now-start);
+      concrete_prob_count = (prob_count-solved_count)*(var_count-variant);
+
+      fprintf(GlobalOut, COMCHAR" Round %ld, working on variant %s, remaining time %lds\n",
+              variant, variants[variant], remaining);
+
+      fprintf(GlobalOut, COMCHAR" %ld unsolved abstract problems, %ld remaining variants,"
+              " %ld concrete problems\n",
+              prob_count-solved_count, var_count-variant, concrete_prob_count);
+
+      // Loading axioms here!
+      // DISABLED FOR CASC-28 - no shared axioms. Inconsistent Spec!
+      //ctrl = StructFOFSpecAlloc();
+      //concrete_batch_struct_FOF_spec_init(spec,
+      //                                   ctrl,
+      //                                   default_dir,
+      //                                  variants[variant]);
+
+      for(i=0; i<PStackGetSP(spec->source_files); i++)
+      {
+         // CASC-28/J10-Hack
+         ctrl = StructFOFSpecAlloc();
+         concrete_batch_struct_FOF_spec_init(spec,
+                                             ctrl,
+                                             default_dir,
+                                             variants[variant]);
+         // CASC-28/J10-Hack ends
+         abstract_name = PStackElementP(spec->source_files, i);
+         if(PDArrayElementInt(solved, i))
+         {
+            fprintf(GlobalOut, COMCHAR" Abstract problem %s already solved\n",
+                    abstract_name);
+         }
+         else
+         {
+            now = GetSecTime();
+            remaining = spec->total_wtc_limit-(now-start);
+            per_prob_time = (remaining/concrete_prob_count)+1;
+
+            concrete_name = abstract_to_concrete(abstract_name, variants[variant], ".p");
+            fprintf(GlobalOut, COMCHAR" Trying abstract problem %s via %s for %lds\n",
+                    abstract_name, concrete_name, per_prob_time);
+
+            DStrReset(dest_name);
+            if(outdir)
+            {
+               DStrSet(dest_name, outdir);
+               DStrAppendChar(dest_name, '/');
+            }
+            DStrAppendStr(dest_name, PStackElementP(spec->dest_files, i));
+
+
+            fprintf(GlobalOut, "\n"COMCHAR" Processing %s -> %s\n",
+                    concrete_name, DStrView(dest_name));
+            fprintf(GlobalOut, COMCHAR" SZS status Started for %s\n", concrete_name);
+            fflush(GlobalOut);
+
+
+            EGPCtrl_p handle = EGPCtrlCreate("E-LTB wrapper", 1, 1000000);
+            char buffer[EGPCTRL_BUFSIZE];
+            if(!handle)
+            {
+               // It's the wrapped child, do work
+               success = BatchProcessFile(spec, per_prob_time,
+                                          ctrl, default_dir,
+                                          concrete_name,
+                                          DStrView(dest_name));
+               exit(success);
+            }
+            // else
+            while(!EGPCtrlGetResult(handle, buffer,EGPCTRL_BUFSIZE))
+            {
+               // Nothing
+            }
+            success = (handle->result==PRTheorem)||(handle->result==PRUnsatisfiable);
+            fprintf(GlobalOut, "%s", DStrView(handle->output));
+            EGPCtrlFree(handle);
+
+            if(success)
+            {
+               solved_count++;
+               PDArrayAssignInt(solved, i, 1);
+               concrete_prob_count -= (var_count-variant);
+               //printf(COMCHAR" SUCCESS: %ld abstract solved, %ld concrete remaining\n",
+               //solved_count, concrete_prob_count);
+            }
+            else
+            {
+               concrete_prob_count--;
+               //printf(COMCHAR" FAILURE: %ld abstract solved, %ld concrete remaining\n",
+               //solved_count, concrete_prob_count);
+            }
+            fprintf(GlobalOut, COMCHAR" SZS status Ended for %s\n\n", concrete_name);
+            fflush(GlobalOut);
+
+            FREE(concrete_name);
+         }
+         // CASC-28-Hack
+         StructFOFSpecFree(ctrl);
+      }
+      spec->executable = save_exec;
+      // See above - disabled for CASC-28
+      //StructFOFSpecFree(ctrl);
+   }
+   DStrFree(dest_name);
+   PDArrayFree(solved);
 }
 
 

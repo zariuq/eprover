@@ -39,7 +39,8 @@ typedef enum
 {
    AFNoFilter = 0,
    AFGSinE,    /* Generalized SinE */
-   AFThreshold  /* Pass all formulas if less then N */
+   AFThreshold,  /* Pass all formulas if less then N */
+   AFLambdaDefines  /* Pass only conjecture and all definitions */
 }AxFilterType;
 
 
@@ -73,9 +74,11 @@ typedef struct
    long              generosity;
    long              max_recursion_depth;
    long long         max_set_size;
-   long              threshold;
    double            max_set_fraction;
    bool              add_no_symbol_axioms;
+   bool              trim_implications;
+   bool              defined_symbols_in_drel;
+   long              threshold; // for Threshold filter only
 }AxFilterCell, *AxFilter_p;
 
 
@@ -122,8 +125,3 @@ void          AxFilterSetAddNames(DStr_p res, AxFilterSet_p filters);
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

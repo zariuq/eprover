@@ -27,21 +27,20 @@
 /*---------------------------------------------------------------------*/
 
 char* help_message = "\
-# Note : Block commands that are of the form of \"COMMAND <NAME> ... GO\"\n\
-# should have the \"COMMAND <NAME>\" and GO each on a seperate line of\n\
-# their own. The block should be in between these two.\n\
-#\n\
-#- ADD <NAME> ... GO : Uploads a new axiom set with the name <NAME>.\n\
-#- LOAD <NAME>       : Loads a server-side axiom set with the name <NAME>. \n\
-#- STAGE <NAME>      : Stages the axiom set <NAME>.\n\
-#- UNSTAGE <NAME>    : Unstages the axiom set <NAME>.\n\
-#- REMOVE <NAME>     : Removes the axiom set <NAME> from the memory.\n\
-#- DOWNLOAD <NAME>   : Prints the axiom set <NAME>.\n\
-#- RUN <NAME> ... GO : Runs a job with the name <NAME>.\n\
-#- LIST              : Prints the status of the axiom sets.\n\
-#- HELP              : Prints the help message.\n\
-#- QUIT              : Closes the connection with the server.\n\
-# results of this attempt.\n";
+"COMCHAR" Note : Block commands that are of the form of \"COMMAND <NAME> ... GO\"\n\
+"COMCHAR" should have the \"COMMAND <NAME>\" and GO each on a separate line of\n\
+"COMCHAR" their own. The block should be in between these two.\n\
+"COMCHAR"\n\
+"COMCHAR"- ADD <NAME> ... GO : Uploads a new axiom set with the name <NAME>.\n\
+"COMCHAR"- LOAD <NAME>       : Loads a server-side axiom set with the name <NAME>. \n\
+"COMCHAR"- STAGE <NAME>      : Stages the axiom set <NAME>.\n\
+"COMCHAR"- UNSTAGE <NAME>    : Unstages the axiom set <NAME>.\n\
+"COMCHAR"- REMOVE <NAME>     : Removes the axiom set <NAME> from the memory.\n\
+"COMCHAR"- DOWNLOAD <NAME>   : Prints the axiom set <NAME>.\n\
+"COMCHAR"- RUN <NAME> ... GO : Runs a job with the name <NAME>.\n\
+"COMCHAR"- LIST              : Prints the status of the axiom sets.\n\
+"COMCHAR"- HELP              : Prints the help message.\n\
+"COMCHAR"- QUIT              : Closes the connection with the server.\n";
 
 
 // Defining commands used
@@ -96,7 +95,7 @@ char* add_command(InteractiveSpec_p interactive,
 char* stage_command(InteractiveSpec_p interactive, DStr_p axiom_set);
 char* list_command(InteractiveSpec_p interactive);
 void  quit_command(InteractiveSpec_p interactive);
-char* remove_commad(InteractiveSpec_p interactive, DStr_p axiom_set);
+char* remove_command(InteractiveSpec_p interactive, DStr_p axiom_set);
 char* download_command(InteractiveSpec_p interactive, DStr_p axiom_set);
 char* unstage_command(InteractiveSpec_p interactive, DStr_p axiom_set);
 char* load_command(InteractiveSpec_p interactive, DStr_p filename);
@@ -150,7 +149,7 @@ char* run_command(InteractiveSpec_p interactive,
       fprintf(stdout, "%s", DStrView(jobname));
       fflush(stdout);
 
-      sprintf(buffer, "\n# Processing started for %s\n", DStrView(jobname));
+      sprintf(buffer, "\n"COMCHAR" Processing started for %s\n", DStrView(jobname));
       message = buffer;
 
       print_to_outstream(message, interactive->fp, interactive->sock_fd);
@@ -158,7 +157,7 @@ char* run_command(InteractiveSpec_p interactive,
       job_scanner = CreateScanner(StreamTypeUserString,
                                   DStrView(input_axioms),
                                   true,
-                                  NULL);
+                                  NULL, true);
       ScannerSetFormat(job_scanner, TSTPFormat);
       dummy = ClauseSetAlloc();
       fset = FormulaSetAlloc();
@@ -175,8 +174,9 @@ char* run_command(InteractiveSpec_p interactive,
                                 dummy,
                                 fset,
                                 interactive->fp,
-                                interactive->sock_fd);
-      sprintf(buffer, "\n# Processing finished for %s\n\n", DStrView(jobname));
+                                interactive->sock_fd,
+                                true);
+      sprintf(buffer, "\n"COMCHAR" Processing finished for %s\n\n", DStrView(jobname));
       message = buffer;
       print_to_outstream(message, interactive->fp, interactive->sock_fd);
 
@@ -220,7 +220,7 @@ char* add_command(InteractiveSpec_p interactive,
    axioms_scanner = CreateScanner(StreamTypeFile,
                                   file,
                                   true,
-                                  NULL);
+                                  NULL, true);
    ScannerSetFormat(axioms_scanner, TSTPFormat);
    dummy = ClauseSetAlloc();
    fset = FormulaSetAlloc();
@@ -283,7 +283,7 @@ char* stage_command(InteractiveSpec_p interactive, DStr_p axiom_set)
          }
          else
          {
-            StructFOFSpecAddProblem(interactive->ctrl, handle->cset, handle->fset);
+            StructFOFSpecAddProblem(interactive->ctrl, handle->cset, handle->fset, false);
             handle->staged = 1;
             interactive->ctrl->shared_ax_sp = PStackGetSP(interactive->ctrl->clause_sets);
             return OK_STAGED_MESSAGE;
@@ -437,7 +437,7 @@ void quit_command(InteractiveSpec_p interactive)
 //
 /----------------------------------------------------------------------*/
 
-char* remove_commad(InteractiveSpec_p interactive, DStr_p axiom_set)
+char* remove_command(InteractiveSpec_p interactive, DStr_p axiom_set)
 {
    AxiomSet_p    handle;
    PStack_p spare_stack;
@@ -572,7 +572,7 @@ char* unstage_command(InteractiveSpec_p interactive, DStr_p axiom_set)
 
       if(strcmp( DStrView(axiom_set), DStrView(chandle->identifier)) == 0 )
       {
-         GenDistribAddFormulaSet(interactive->ctrl->f_distrib, fhandle, -1);
+         GenDistribAddFormulaSet(interactive->ctrl->f_distrib, fhandle, false, -1);
          GenDistribAddClauseSet(interactive->ctrl->f_distrib, chandle, -1);
          found = 1;
          break;
@@ -968,7 +968,7 @@ void StartDeductionServer(BatchSpec_p spec,
       in = CreateScanner(StreamTypeUserString,
                          DStrView(input),
                          true,
-                         NULL);
+                         NULL, true);
       ScannerSetFormat(in, TSTPFormat);
 
       if(TestInpId(in, STAGE_COMMAND))
@@ -990,7 +990,7 @@ void StartDeductionServer(BatchSpec_p spec,
          AcceptInpId(in, REMOVE_COMMAND);
          DStrReset(dummyStr);
          AcceptAxiomSetName(in, dummyStr);
-         print_to_outstream(remove_commad(interactive, dummyStr), fp, sock_fd);
+         print_to_outstream(remove_command(interactive, dummyStr), fp, sock_fd);
       }
       else if(TestInpId(in, DOWNLOAD_COMMAND))
       {

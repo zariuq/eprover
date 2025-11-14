@@ -22,6 +22,7 @@ Changes
 -----------------------------------------------------------------------*/
 
 #include "cte_fp_index.h"
+#include "cte_termfunc.h"
 
 
 
@@ -216,8 +217,10 @@ static long fp_index_rek_find_unif(FPTree_p index, IndexFP_p key,
                                     sig,
                                     current+1,
                                     collect);
-      if(!SigIsPredicate(sig, key[current]))
-      {  /* Predicates can never unify with variables */
+      if(SigSymbolUnifiesWithVar(sig, key[current]))
+      {  /* Predicates can never unify with variables
+               -- not true in full HO case
+               -- temproraily enabled  */
          res += fp_index_rek_find_unif(fpindex_alternative(index, ANY_VAR),
                                        key,
                                        sig,
@@ -271,7 +274,7 @@ static long fp_index_rek_find_unif(FPTree_p index, IndexFP_p key,
       {
          assert(child);
 
-         if(i<=0 || !SigIsPredicate(sig, i))
+         if(i<=0 || SigSymbolUnifiesWithVar(sig, i))
          {
             res += fp_index_rek_find_unif(child,
                                           key,
@@ -297,6 +300,7 @@ static long fp_index_rek_find_unif(FPTree_p index, IndexFP_p key,
 // Side Effects    : Memory managment.
 //
 /----------------------------------------------------------------------*/
+
 
 static long fp_index_rek_find_matchable(FPTree_p index, IndexFP_p key,
                                         Sig_p sig,
@@ -331,18 +335,18 @@ static long fp_index_rek_find_matchable(FPTree_p index, IndexFP_p key,
    {
       /* Position does not exist in t or any instance:
          - it cannot match an existing position
-         - It can match below-var, though, as instantiation can
+         - It also cannot  match below-var (?), though, as instantiation can
          introduce new excluded positions */
       res += fp_index_rek_find_matchable(fpindex_alternative(index, NOT_IN_TERM),
                                          key,
                                          sig,
                                          current+1,
                                          collect);
-      res += fp_index_rek_find_matchable(fpindex_alternative(index, BELOW_VAR),
-                                         key,
-                                         sig,
-                                         current+1,
-                                         collect);
+      //res += fp_index_rek_find_matchable(fpindex_alternative(index, BELOW_VAR),
+      //key,
+      //sig,
+      //current+1,
+      //collect);
    }
    else if(key[current] == BELOW_VAR || key[current] == ANY_VAR)
    {
@@ -358,19 +362,21 @@ static long fp_index_rek_find_matchable(FPTree_p index, IndexFP_p key,
                                          sig,
                                          current+1,
                                          collect);
-      res += fp_index_rek_find_matchable(fpindex_alternative(index, BELOW_VAR),
-                                         key,
-                                         sig,
-                                         current+1,
-                                         collect);
-
+      if(key[current] == BELOW_VAR)
+      {
+         res += fp_index_rek_find_matchable(fpindex_alternative(index, BELOW_VAR),
+                                            key,
+                                            sig,
+                                            current+1,
+                                            collect);
+      }
       iter_start = key[current] == BELOW_VAR? 0:1;
       iter = IntMapIterAlloc(index->f_alternatives, iter_start, LONG_MAX);
       while((child=IntMapIterNext(iter, &i)))
       {
          assert(child);
 
-         if(i<=0 || !SigIsPredicate(sig, i))
+         if(i<=0 || SigSymbolUnifiesWithVar(sig, i))
          {
             res += fp_index_rek_find_matchable(child,
                                                key,
@@ -383,7 +389,6 @@ static long fp_index_rek_find_matchable(FPTree_p index, IndexFP_p key,
    }
    return res;
 }
-
 
 
 /*-----------------------------------------------------------------------
@@ -402,7 +407,7 @@ static long fp_index_rek_find_matchable(FPTree_p index, IndexFP_p key,
 void fp_index_leaf_prt_size(FILE* out, PStack_p stack, FPTree_p leaf)
 {
    long tmp;
-   fprintf(out, "# ");
+   fprintf(out, COMCHAR" ");
    PStackPrintInt(out, "%4ld.", stack);
    tmp =  PObjTreeNodes(leaf->payload);
    fprintf(out, ":%ld terms\n", tmp);
@@ -775,7 +780,7 @@ long dt_index_rek_find_matchable(FPTree_p index,
       iter = IntMapIterAlloc(index->f_alternatives, BELOW_VAR, LONG_MAX);
       while((child=IntMapIterNext(iter, &i)))
       {
-         if(i<=0 || !SigIsPredicate(sig, i))
+         if(i<=0 || SigSymbolUnifiesWithVar(sig, i))
          {
             //printf("Branch (%d) %s\n", skip_term,i>0?SigFindName(sig, i):"X");
             res += dt_index_rek_find_matchable(child,
@@ -869,13 +874,13 @@ static long dt_index_rek_find_unifiable(FPTree_p index,
       iter = IntMapIterAlloc(index->f_alternatives, BELOW_VAR, LONG_MAX);
       while((child=IntMapIterNext(iter, &i)))
       {
-         if(i<=0 || !SigIsPredicate(sig,i))
+         if(i<=0 || SigSymbolUnifiesWithVar(sig, i))
          {
             res += dt_index_rek_find_unifiable(child,
                                                key,
                                                sig,
                                                current+1,
-                                            GET_SYMBOL_ARITY(sig,i),
+                                               GET_SYMBOL_ARITY(sig,i),
                                                0,
                                                collect);
          }
@@ -892,7 +897,7 @@ static long dt_index_rek_find_unifiable(FPTree_p index,
                                          0,
                                          0,
                                          collect);
-      if(key[current] <= 0 || !SigIsPredicate(sig,key[current]))
+      if(key[current] <= 0 || SigSymbolUnifiesWithVar(sig, key[current]))
       {
          child = fpindex_alternative(index, ANY_VAR);
          res += dt_index_rek_find_unifiable(child,
@@ -1106,8 +1111,6 @@ long FPTreeFindMatchable(FPTree_p root,
    return count;
 }
 
-
-
 /*-----------------------------------------------------------------------
 //
 // Function: FPIndexAlloc()
@@ -1305,7 +1308,6 @@ long FPIndexFindMatchable(FPIndex_p index, Term_p term, PStack_p collect)
 }
 
 
-
 /*-----------------------------------------------------------------------
 //
 // Function: FPIndexDistribPrint()
@@ -1326,7 +1328,7 @@ void FPIndexDistribPrint(FILE* out, FPIndex_p index)
 
    leaves = fp_index_tree_print(out, index->index, path, fp_index_leaf_prt_size,
                                 &entries);
-   fprintf(out, "# %ld entries, %ld leaves, %f entries/leaf\n",
+   fprintf(out, COMCHAR" %ld entries, %ld leaves, %f entries/leaf\n",
            entries, leaves, (double)entries/leaves);
 
    PStackFree(path);
@@ -1482,5 +1484,3 @@ void FPIndexPrintDot(FILE* out, char* name, FPIndex_p index,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

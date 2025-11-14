@@ -21,7 +21,7 @@
 
 #include "ccl_eqn.h"
 #include "cte_typecheck.h"
-
+#include "ccl_tformulae.h"
 
 /*---------------------------------------------------------------------*/
 /*                        Global Variables                             */
@@ -285,79 +285,6 @@ static CompareResult compare_poseqn_negeqn(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
 
 /*-----------------------------------------------------------------------
 //
-// Function: eqn_parse_infix()
-//
-//   Parse a literal without external sign assuming that _all_
-//   equational literals are infix. Return sign. This is for TSTP
-//   syntax and E-LOP style.
-//
-// Global Variables: -
-//
-// Side Effects    : Input, memory management.
-//
-/----------------------------------------------------------------------*/
-
-static bool eqn_parse_infix(Scanner_p in, TB_p bank, Term_p *lref,
-                            Term_p *rref)
-{
-   Term_p  lterm;
-   Term_p  rterm;
-   bool    positive = true;
-
-   lterm = TBTermParse(in, bank);
-   BOOL_TERM_NORMALIZE(lterm);
-
-   if(!TermIsVar(lterm) && SigIsPredicate(bank->sig,lterm->f_code) &&
-      SigIsFixedType(bank->sig, lterm->f_code))
-   {
-      rterm = bank->true_term; /* Non-Equational literal */
-   }
-   else
-   {
-      if(TermIsVar(lterm) || SigIsFunction(bank->sig, lterm->f_code))
-      {
-         if(TestInpTok(in, NegEqualSign))
-         {
-            positive = !positive;
-         }
-         AcceptInpTok(in, NegEqualSign|EqualSign);
-         rterm = TBTermParse(in, bank);
-         if(!TermIsVar(rterm))
-         {
-            TypeDeclareIsNotPredicate(bank->sig, rterm);
-         }
-      }
-      else if(TestInpTok(in, NegEqualSign|EqualSign))
-      { /* Now both sides must be terms */
-         TypeDeclareIsNotPredicate(bank->sig, lterm);
-         if(TestInpTok(in, NegEqualSign))
-         {
-            positive = !positive;
-         }
-         AcceptInpTok(in, NegEqualSign|EqualSign);
-         rterm = TBTermParse(in, bank);
-         TypeDeclareIsNotPredicate(bank->sig, lterm);
-         if(!TermIsVar(rterm))
-         {
-            TypeDeclareIsNotPredicate(bank->sig, rterm);
-         }
-      }
-      else
-      { /* It's a predicate */
-         rterm = bank->true_term; /* Non-Equational literal */
-         TypeDeclareIsPredicate(bank->sig, lterm);
-      }
-   }
-   *lref = lterm;
-   *rref = rterm;
-
-   return positive;
-}
-
-
-
-/*-----------------------------------------------------------------------
-//
 // Function: eqn_parse_prefix()
 //
 //   Parse a literal without external sign assuming that _all_
@@ -393,24 +320,20 @@ static bool eqn_parse_prefix(Scanner_p in, TB_p bank, Term_p *lref,
    else
    {
       lterm = TBTermParse(in, bank);
+      TypeDeclareIsPredicate(bank->sig, lterm);
       BOOL_TERM_NORMALIZE(lterm);
       rterm = bank->true_term; /* Non-Equational literal */
    }
    if(rterm == bank->true_term)
    {
-      if(TermIsVar(lterm))
+      if(TermIsFreeVar(lterm))
       {
          AktTokenError(in, "Individual variable "
-                       "used at predicate position", false);
+                     "used at predicate position", false);
 
       }
-      //SigDeclareIsPredicate(bank->sig, lterm->f_code);
-      TypeDeclareIsPredicate(bank->sig, lterm);
-   }
-   else
-   {
-      TypeDeclareIsNotPredicate(bank->sig, lterm);
-      TypeDeclareIsNotPredicate(bank->sig, rterm);
+      assert(!(TermIsDBVar(lterm)));
+      SigDeclareIsPredicate(bank->sig, lterm->f_code);
    }
    *lref = lterm;
    *rref = rterm;
@@ -439,7 +362,7 @@ static bool eqn_parse_mixfix(Scanner_p in, TB_p bank, Term_p *lref,
    {
       return eqn_parse_prefix(in, bank, lref, rref);
    }
-   return eqn_parse_infix(in, bank, lref, rref);
+   return EqnParseInfix(in, bank, lref, rref);
 }
 
 /*-----------------------------------------------------------------------
@@ -504,7 +427,7 @@ bool eqn_parse_real(Scanner_p in, TB_p bank, Term_p *lref,
             negate = true;
             NextToken(in);
          }
-         positive = eqn_parse_infix(in, bank,  lref, rref);
+         positive = EqnParseInfix(in, bank,  lref, rref);
          break;
    default:
          assert(false && "Format not supported");
@@ -519,6 +442,159 @@ bool eqn_parse_real(Scanner_p in, TB_p bank, Term_p *lref,
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnParseInfix()
+//
+//   Parse a literal without external sign assuming that _all_
+//   equational literals are infix. Return sign. This is for TSTP
+//   syntax and E-LOP style.
+//
+// Global Variables: -
+//
+// Side Effects    : Input, memory management.
+//
+/----------------------------------------------------------------------*/
+
+bool EqnParseInfix(Scanner_p in, TB_p bank, Term_p *lref, Term_p *rref)
+{
+   Term_p  lterm;
+   Term_p  rterm;
+   bool    positive = true;
+
+   bool in_parens = false;
+   if(problemType == PROBLEM_HO && TestInpTok(in, OpenBracket))
+   {
+      AcceptInpTok(in, OpenBracket);
+      in_parens = true;
+   }
+
+   lterm = TBTermParse(in, bank);
+
+   BOOL_TERM_NORMALIZE(lterm);
+
+   /* Shortcut not to check for equality --
+         !TermIsFreeVar guards calls against negative f_code */
+   if(problemType == PROBLEM_FO && !TermIsFreeVar(lterm) &&
+      SigIsPredicate(bank->sig, lterm->f_code) &&
+      SigIsFixedType(bank->sig, lterm->f_code))
+   {
+      rterm = bank->true_term; /* Non-Equational literal */
+   }
+   else
+   {
+      /* If we have a predicate variable then = might not come */
+      if((TermIsAnyVar(lterm) && !TypeIsPredicate(lterm->type))
+              /* guarding SigIsFunction */
+          || (!TermIsAnyVar(lterm) && SigIsFunction(bank->sig, lterm->f_code)))
+      {
+         if(in_parens && TestInpTok(in, CloseBracket))
+         {
+            AcceptInpTok(in, CloseBracket);
+            in_parens = false;
+         }
+
+         if(!TestInpTok(in, NegEqualSign|EqualSign))
+         {
+#ifdef ENABLE_LFHO
+            // type is known but it is inside $let
+            // or $ite and is not in an equation
+            // (StS):I would think this is an actual parse
+            // error...Petar set this to NULL, which crashes on some
+            // garbage input in LOP format.
+            rterm = bank->true_term;
+#else
+            CheckInpTok(in, NegEqualSign|EqualSign);
+            rterm = NULL; //Stiffle warning
+#endif
+
+         }
+         else
+         {
+            if(TestInpTok(in, NegEqualSign))
+            {
+               positive = !positive;
+            }
+            AcceptInpTok(in, NegEqualSign|EqualSign);
+
+            rterm = TBTermParse(in, bank);
+
+            if(!TermIsTopLevelAnyVar(rterm))
+            {
+               TypeDeclareIsNotPredicate(bank->sig, rterm, in);
+            }
+         }
+      }
+      else if(TestInpTok(in, NegEqualSign|EqualSign) && !TypeIsPredicate(lterm->type))
+      { /* Now both sides must be terms */
+         if(in_parens && TestInpTok(in, CloseBracket))
+         {
+            AcceptInpTok(in, CloseBracket);
+            in_parens = false;
+         }
+
+         if(lterm->f_code > bank->sig->internal_symbols && problemType == PROBLEM_FO)
+         {
+            TypeDeclareIsNotPredicate(bank->sig, lterm, in);
+         }
+         if(TestInpTok(in, NegEqualSign))
+         {
+            positive = !positive;
+         }
+         AcceptInpTok(in, NegEqualSign|EqualSign);
+
+         rterm = TBTermParse(in, bank);
+
+         // We have to make those declarations only for FO problems
+         if(lterm->f_code > bank->sig->internal_symbols && problemType == PROBLEM_FO)
+         {
+            TypeDeclareIsNotPredicate(bank->sig, lterm, in);
+         }
+         if(rterm->f_code > bank->sig->internal_symbols && problemType == PROBLEM_FO)
+         {
+            TypeDeclareIsNotPredicate(bank->sig, rterm, in);
+         }
+      }
+      else
+      {  /* It's a predicate */
+         if(problemType == PROBLEM_HO
+            && !TermIsAnyVar(lterm)
+            && !TermIsPhonyApp(lterm)
+            && SigIsFunction(bank->sig, lterm->f_code))
+         {
+            DStr_p err = DStrAlloc();
+            DStrAppendStr(err, "Symbol ");
+            DStrAppendStr(err, SigFindName(bank->sig, lterm->f_code));
+            DStrAppendStr(err, " interpreted both as function and predicate (check parentheses).");
+            AktTokenError(in, DStrView(err), false);
+         }
+         if(TypeIsBool(lterm->type) ||
+            (!TermIsFreeVar(lterm) &&
+             lterm->f_code > bank->sig->internal_symbols &&
+             !SigIsFixedType(bank->sig, lterm->f_code))) // can be special symbol like $ite and $let
+         {
+            rterm = bank->true_term; /* Non-Equational literal */
+            if(lterm->f_code > bank->sig->internal_symbols)
+            {
+               TypeDeclareIsPredicate(bank->sig, lterm);
+            }
+         }
+         else
+         {
+            rterm = NULL;
+         }
+      }
+   }
+   *lref = lterm;
+   *rref = rterm;
+
+   if(in_parens)
+   {
+      AcceptInpTok(in, CloseBracket);
+   }
+   return positive;
+}
 
 
 /*-----------------------------------------------------------------------
@@ -537,9 +613,22 @@ bool eqn_parse_real(Scanner_p in, TB_p bank, Term_p *lref,
 Eqn_p EqnAlloc(Term_p lterm, Term_p rterm, TB_p bank,  bool positive)
 {
    Eqn_p handle = EqnCellAlloc();
+   if(lterm == bank->false_term)
+   {
+      lterm = bank->true_term;
+      positive = !positive;
+   }
+   if(rterm == bank->false_term)
+   {
+      rterm = bank->true_term;
+      positive = !positive;
+   }
+   if(lterm == bank->true_term)
+   {
+      SWAP(lterm, rterm);
+   }
 
    /* printf("Handle = %p\n", handle); */
-
    handle->properties = EPNoProps;
    if(positive)
    {
@@ -553,36 +642,80 @@ Eqn_p EqnAlloc(Term_p lterm, Term_p rterm, TB_p bank,  bool positive)
    else
    {
       assert(TermCellQueryProp(rterm,TPPredPos));
-      /*printf("# lterm->f_code: %ld <%s>\n", lterm->f_code,
-        SigFindName(bank->sig,lterm->f_code));
-        SigPrint(stdout,bank->sig);
-        fflush(stdout); */
-      assert(!TermIsVar(lterm));
-      /* TermPrint(stdout, lterm, bank->sig, DEREF_NEVER);
-         printf("===");
-         TermPrint(stdout, rterm, bank->sig, DEREF_NEVER);
-         printf("\n"); */
-      SigDeclareIsPredicate(bank->sig, lterm->f_code);
+      /*printf(COMCHAR" lterm->f_code: %ld <%s>\n", lterm->f_code,
+               SigFindName(bank->sig,lterm->f_code));
+               SigPrint(stdout,bank->sig);
+               fflush(stdout); */
+#ifndef ENABLE_LFHO
+      //assert(!TermIsFreeVar(lterm));
+#endif
+      if(lterm->f_code > bank->sig->internal_symbols)
+      {
+         assert(!TermIsDBVar(lterm));
+         SigDeclareIsPredicate(bank->sig, lterm->f_code);
+      }
+
       TermCellSetProp(lterm, TPPredPos);
-      if(SigQueryFuncProp(bank->sig, lterm->f_code, FPPseudoPred))
+      if(!TermIsAnyVar(lterm) && SigQueryFuncProp(bank->sig, lterm->f_code, FPPseudoPred))
       {
          EqnSetProp(handle, EPPseudoLit);
       }
    }
 
-   TermAssertSameSort(bank->sig, lterm, rterm);
-
+   /* Allowing predicate variables to be stored in equation */
+   if(lterm->type != rterm->type &&
+      !(TypeIsPredicate(lterm->type) && rterm == bank->true_term))
+   {
+      TermAssertSameSort(bank->sig, lterm, rterm);
+   }
    handle->bank = bank;
    handle->next = NULL;
 
    handle->lterm = lterm;
    handle->rterm = rterm;
 
+
    /* EqnPrint(stdout, handle, false, true);
       printf("\n"); */
 
    return handle;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnAllocFlatten()
+//
+//   Allocates a predicate literal but makes sure that if it is
+//   a formula of the form (~)$eq(s,t) then s and t are lifted
+//   to the literal level.
+//
+// Global Variables: -
+//
+// Side Effects    : Adds references
+//
+/----------------------------------------------------------------------*/
+
+Eqn_p EqnAllocFlatten(Term_p lterm, TB_p bank, bool sign)
+{
+   assert(TypeIsBool(lterm->type));
+   Eqn_p res;
+   if(lterm->f_code == bank->sig->eqn_code ||
+      lterm->f_code == bank->sig->neqn_code)
+   {
+      if(lterm->f_code == bank->sig->neqn_code)
+      {
+         sign = !sign;
+      }
+      res = EqnAlloc(lterm->args[0], lterm->args[1], bank, sign);
+   }
+   else
+   {
+      res = EqnAlloc(lterm, bank->true_term, bank, sign);
+   }
+   return res;
+}
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -603,9 +736,11 @@ void EqnFree(Eqn_p junk)
    /* Note that terms are no longer freed at all (GC) and that
       references have vanished! */
    /* TermReleaseRef(&(junk->lterm));
-      TBDelete(junk->bank, junk->lterm);
-      TermReleaseRef(&(junk->rterm));
-      TBDelete(junk->bank, junk->rterm); */
+   TBDelete(junk->bank, junk->lterm);
+   TermReleaseRef(&(junk->rterm));
+   TBDelete(junk->bank, junk->rterm); */
+   assert(TermIsShared(junk->lterm)); // added assertions to check whether
+   assert(TermIsShared(junk->rterm)); // previous comment is true
    EqnCellFree(junk);
 }
 
@@ -631,12 +766,9 @@ Eqn_p EqnParse(Scanner_p in, TB_p bank)
 
    positive = eqn_parse_real(in, bank, &lterm, &rterm, false);
    handle = EqnAlloc(lterm, rterm, bank, positive);
-   // EqnPrint(stdout, handle, false, true);
 
    return handle;
 }
-
-
 
 
 /*-----------------------------------------------------------------------
@@ -657,12 +789,92 @@ Eqn_p EqnFOFParse(Scanner_p in, TB_p bank)
    Term_p lterm, rterm;
    Eqn_p handle;
 
+
    positive = eqn_parse_real(in, bank, &lterm, &rterm, true);
    handle = EqnAlloc(lterm, rterm, bank, positive);
 
    return handle;
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnHOFParse()
+//
+//   Parse a literal in THF format. Because of many peculiarities with
+//   parentheses in THF, we might have to continue on parsing the formula
+//   from the point where the function has been called and then read
+//   the closing bracket :(
+//
+// Global Variables: -
+//
+// Side Effects    : Changes the value continue_parsing points to
+//
+/----------------------------------------------------------------------*/
+
+Eqn_p EqnHOFParse(Scanner_p in, TB_p bank, bool* continue_parsing)
+{
+   Term_p  lterm;
+   Term_p  rterm;
+   bool    positive = true;
+   bool    pure_eq  = false;
+
+   lterm = TBTermParse(in, bank);
+   BOOL_TERM_NORMALIZE(lterm);
+
+   *continue_parsing = true;
+   if(TestInpTok(in, CloseBracket) && TestTok(LookToken(in,1), NegEqualSign|EqualSign))
+   {
+      AcceptInpTok(in, CloseBracket);
+      *continue_parsing = false; // saw closing bracket.
+   }
+
+   if(TestInpTok(in, NegEqualSign|EqualSign))
+   {
+      if(TestInpTok(in, EqualSign))
+      {
+         AcceptInpTok(in, EqualSign);
+      }
+      else
+      {
+         AcceptInpTok(in, NegEqualSign);
+         positive = !positive;
+      }
+      pure_eq = true; // saw equal
+   }
+   else if(TestInpTok(in, CloseBracket))
+   {
+      AcceptInpTok(in, CloseBracket);
+      *continue_parsing = false; // saw closed bracket
+   }
+
+   if(pure_eq)
+   {
+      rterm = TypeIsBool(lterm->type) ?
+         TFormulaTSTPParse(in, bank) : TBTermParse(in, bank);
+
+      if(TypeIsBool(lterm->type))
+      {
+         lterm = EqnTermsTBTermEncode(bank, lterm, bank->true_term, true, PENormal);
+      }
+   }
+   else
+   {
+      if(!TermIsAnyVar(lterm) && !TermIsPhonyApp(lterm)
+         && SigIsFunction(bank->sig, lterm->f_code))
+      {
+         DStr_p err = DStrAlloc();
+         DStrAppendStr(err, "Symbol ");
+         DStrAppendStr(err, SigFindName(bank->sig, lterm->f_code));
+         DStrAppendStr(err, " interpreted both as function and"
+                       " predicate (check parentheses).");
+         AktTokenError(in, DStrView(err), false);
+      }
+      rterm = bank->true_term;
+   }
+
+   return EqnAlloc(lterm, rterm, bank, positive);
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -678,8 +890,8 @@ Eqn_p EqnFOFParse(Scanner_p in, TB_p bank)
 //
 /----------------------------------------------------------------------*/
 
-Term_p EqnTermsTBTermEncode(TB_p bank, Term_p lterm, Term_p rterm, bool
-                            positive, PatEqnDirection dir)
+Term_p EqnTermsTBTermEncode(TB_p bank, Term_p lterm, Term_p rterm,
+                            bool positive, PatEqnDirection dir)
 {
    Term_p  handle;
 
@@ -687,12 +899,11 @@ Term_p EqnTermsTBTermEncode(TB_p bank, Term_p lterm, Term_p rterm, bool
    assert(TBFind(bank, lterm));
    assert(TBFind(bank, rterm));
 
-   handle = TermDefaultCellAlloc();
+   handle = TermDefaultCellArityAlloc(2);
    handle->arity = 2;
    handle->f_code = SigGetEqnCode(bank->sig, positive);
-   handle->sort = STBool;
+   handle->type = bank->sig->type_bank->bool_type;
    assert(handle->f_code);
-   handle->args = TermArgArrayAlloc(2);
    if(dir == PENormal)
    {
       handle->args[0] = lterm;
@@ -765,7 +976,6 @@ Term_p EqnTBTermParse(Scanner_p in, TB_p bank)
 }
 
 
-
 /*-----------------------------------------------------------------------
 //
 // Function: EqnPrint()
@@ -794,13 +1004,13 @@ void EqnPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms)
    }
 #endif
    /* if(EqnIsSelected(eq))
-      {
+   {
       fprintf(out, "+");
-      } */
+   } */
    /* if(EqnIsXTypePred(eq))
-      {
+   {
       fprintf(out, "*");
-      }*/
+   }*/
    if(OutputFormat == TPTPFormat)
    {
       if(positive)
@@ -832,6 +1042,7 @@ void EqnPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms)
           /* || eq->lterm==eq->bank->true_term*/
             ))
       {
+         PRINT_HO_PAREN(out, '(');
          TBPrintTerm(out, eq->bank, eq->lterm, fullterms);
 
          if(!positive)
@@ -841,6 +1052,7 @@ void EqnPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms)
          /* fprintf(out, EqnIsOriented(eq)?"=>":"="); */
          fprintf(out, "=");
          TBPrintTerm(out, eq->bank, eq->rterm, fullterms);
+         PRINT_HO_PAREN(out, ')');
       }
       else
       {
@@ -860,7 +1072,9 @@ void EqnPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms)
          }
          else
          {
+            PRINT_HO_PAREN(out, '(');
             TBPrintTerm(out, eq->bank, eq->lterm, fullterms);
+            PRINT_HO_PAREN(out, ')');
          }
       }
    }
@@ -870,6 +1084,25 @@ void EqnPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms)
       fprintf(out, "}");
    }
 #endif
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnPrintDBG()
+//
+//   Debug printing of the equation.
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+void EqnPrintDBG(FILE* out, Eqn_p eq)
+{
+   TermPrintDbg(out, eq->lterm, eq->bank->sig, DEREF_NEVER);
+   fprintf(out, "%s=", EqnIsPositive(eq)?"":"!");
+   TermPrintDbg(out, eq->rterm, eq->bank->sig, DEREF_NEVER);
+   fprintf(out, "%s", EqnIsMaximal(eq) ? "*" : "");
+   fprintf(out, "%s", EqnIsOriented(eq) ? ">" : "");
+   fprintf(out, "%s", EqnQueryProp(eq, EPIsEquLiteral) ? COMCHAR : "");
 }
 
 /*-----------------------------------------------------------------------
@@ -910,7 +1143,6 @@ void EqnFOFPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms, bool pcl)
    bool positive = XOR(EqnIsPositive(eq), negated);
    bool infix = false;
 
-
    switch(OutputFormat)
    {
    case TPTPFormat:
@@ -929,13 +1161,19 @@ void EqnFOFPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms, bool pcl)
    {
       if(EqnIsEquLit(eq))
       {
+         PRINT_HO_PAREN(out, '(');
+         PRINT_HO_PAREN(out, '(');
          TBPrintTerm(out, eq->bank, eq->lterm, fullterms);
+         PRINT_HO_PAREN(out, ')');
          if(!positive)
          {
             fputc('!', out);
          }
          fputc('=', out);
+         PRINT_HO_PAREN(out, '(');
          TBPrintTerm(out, eq->bank, eq->rterm, fullterms);
+         PRINT_HO_PAREN(out, ')');
+         PRINT_HO_PAREN(out, ')');
       }
       else
       {
@@ -943,7 +1181,9 @@ void EqnFOFPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms, bool pcl)
          {
             fputc('~', out);
          }
+         PRINT_HO_PAREN(out, '(');
          TBPrintTerm(out, eq->bank, eq->lterm, fullterms);
+         PRINT_HO_PAREN(out, ')');
       }
    }
    else
@@ -967,6 +1207,49 @@ void EqnFOFPrint(FILE* out, Eqn_p eq, bool negated,  bool fullterms, bool pcl)
    }
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnAppEncode()
+//
+//   Encodes both sides of the equation using applicative encoding.
+//   Does not change original equation.
+//
+// Global Variables: -
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void EqnAppEncode(FILE* out, Eqn_p eq, bool negated)
+{
+   bool positive = XOR(EqnIsPositive(eq), negated);
+
+   Term_p l_app_enc = TermAppEncode(eq->lterm, eq->bank->sig);
+   if(EqnIsEquLit(eq))
+   {
+      Term_p r_app_enc = TermAppEncode(eq->rterm, eq->bank->sig);
+
+      TermPrintFO(out, l_app_enc, eq->bank->sig, DEREF_NEVER);
+      if(!positive)
+      {
+         fputc('!', out);
+      }
+      fputc('=', out);
+      TermPrintFO(out, r_app_enc, eq->bank->sig, DEREF_NEVER);
+
+      TermFree(r_app_enc);
+   }
+   else
+   {
+      if(!positive)
+      {
+         fputc('~', out);
+      }
+      TermPrintFO(out, l_app_enc, eq->bank->sig, DEREF_NEVER);
+   }
+   TermFree(l_app_enc);
+}
 
 
 /*-----------------------------------------------------------------------
@@ -1075,13 +1358,16 @@ Eqn_p EqnCopy(Eqn_p eq, TB_p bank)
    Eqn_p  handle;
    Term_p lterm, rterm;
 
-   lterm = TBInsertNoProps(bank, eq->lterm, DEREF_ALWAYS);
-   rterm = TBInsertNoProps(bank, eq->rterm, DEREF_ALWAYS);
+   lterm = TBInsertNoPropsCached(bank, eq->lterm, DEREF_ALWAYS);
+   rterm = TBInsertNoPropsCached(bank, eq->rterm, DEREF_ALWAYS);
 
-   handle = EqnAlloc(lterm, rterm, bank, false); /* Properties will be
-                                                    taken care of
-                                                    later! */
-   handle->properties = eq->properties;
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
    if(!EqnIsOriented(handle))
    {
       EqnDelProp(handle, EPMaxIsUpToDate);
@@ -1110,10 +1396,13 @@ Eqn_p EqnFlatCopy(Eqn_p eq)
    lterm = eq->lterm;
    rterm = eq->rterm;
 
-   handle = EqnAlloc(lterm, rterm, eq->bank, false); /* Properties will be
-                                                        taken care of
-                                                        later! */
-   handle->properties = eq->properties;
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, eq->bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
    if(!EqnIsOriented(handle))
    {
       EqnDelProp(handle, EPMaxIsUpToDate);
@@ -1142,15 +1431,55 @@ Eqn_p EqnCopyRepl(Eqn_p eq, TB_p bank, Term_p old, Term_p repl)
    lterm = TBInsertRepl(bank, eq->lterm, DEREF_ALWAYS, old, repl);
    rterm = TBInsertRepl(bank, eq->rterm, DEREF_ALWAYS, old, repl);
 
-   handle = EqnAlloc(lterm, rterm, bank, false); /* Properties will be
-                                                    taken care of
-                                                    later! */
-   handle->properties = eq->properties;
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
    EqnDelProp(handle, EPMaxIsUpToDate);
    EqnDelProp(handle, EPIsOriented);
 
    return handle;
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnCopyReplPlain()
+//
+//   As EqnCopyRepl(), but copy terms uninstantiated.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Eqn_p EqnCopyReplPlain(Eqn_p eq, TB_p bank, Term_p old, Term_p repl)
+{
+   Eqn_p  handle;
+   Term_p lterm, rterm;
+
+   /* This cam be optimize for uninstantiated terms */
+   lterm = TBInsertReplPlain(bank, eq->lterm, old, repl);
+   rterm = TBInsertReplPlain(bank, eq->rterm, old, repl);
+
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
+   EqnDelProp(handle, EPMaxIsUpToDate);
+   EqnDelProp(handle, EPIsOriented);
+
+   return handle;
+}
+
+
 
 /*-----------------------------------------------------------------------
 //
@@ -1173,10 +1502,13 @@ Eqn_p EqnCopyOpt(Eqn_p eq)
    lterm = TBInsertOpt(eq->bank, eq->lterm, DEREF_ALWAYS);
    rterm = TBInsertOpt(eq->bank, eq->rterm, DEREF_ALWAYS);
 
-   handle = EqnAlloc(lterm, rterm, eq->bank, false); /* Properties will be
-                                                        taken care of
-                                                        later! */
-   handle->properties = eq->properties;
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, eq->bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
    EqnDelProp(handle, EPMaxIsUpToDate);
    EqnDelProp(handle, EPIsOriented);
 
@@ -1205,10 +1537,13 @@ Eqn_p EqnCopyDisjoint(Eqn_p eq)
    lterm = TBInsertDisjoint(eq->bank, eq->lterm);
    rterm = TBInsertDisjoint(eq->bank, eq->rterm);
 
-   handle = EqnAlloc(lterm, rterm, eq->bank, false); /* Properties will be
-                                                        taken care of
-                                                        later! */
-   handle->properties = eq->properties;
+   /* Properties will be taken care of later! */
+   handle = EqnAlloc(lterm, rterm, eq->bank, EqnIsPositive(eq));
+   // in HO version positivity is computed in relatively complex way,
+   // thus EPIsPositive must be preserved!
+   handle->properties =
+      (handle->properties & EPIsPositive)
+      | (eq->properties & ~EPIsPositive);
 
    return handle;
 }
@@ -1410,8 +1745,11 @@ int EqnSubsumeQOrderCompare(const void* lit1, const void* lit2)
    {
       return res;
    }
-   if(!EqnIsEquLit(l1))
+
+   if(problemType == PROBLEM_FO && !EqnIsEquLit(l1))
    {
+      // because variables might appear at predicate positions,
+      // all nonequational literals belong to the same class in full HOL
       res = CMP(l1->lterm->f_code, l2->lterm->f_code);
    }
    return res;
@@ -1644,10 +1982,12 @@ long EqnStructWeightLexCompare(Eqn_p l1, Eqn_p l2)
 
 /*-----------------------------------------------------------------------
 //
-// Function: EqnEqual()
+// Function: EqnEqualDeref()
 //
 //   Test wether two equations are equivalent (modulo commutativity).
-//   Treats equations as _unsigned_ term sets.
+//   Treats equations as _unsigned_ term sets. Follows variable binding
+//   pointers as denoted by d1 and d2.
+//
 //
 // Global Variables: -
 //
@@ -1655,18 +1995,18 @@ long EqnStructWeightLexCompare(Eqn_p l1, Eqn_p l2)
 //
 /----------------------------------------------------------------------*/
 
-bool EqnEqual(Eqn_p eq1,  Eqn_p eq2)
+bool EqnEqualDeref(Eqn_p eq1,  Eqn_p eq2, DerefType d1, DerefType d2)
 {
    bool res;
 
-   res = EqnEqualDirected(eq1, eq2);
+   res = EqnEqualDirectedDeref(eq1, eq2, d1, d2);
 
    if(res || (EqnIsOriented(eq1) && EqnIsOriented(eq2)))
    {
       return res;
    }
    EqnSwapSidesSimple(eq2);
-   res = EqnEqualDirected(eq1, eq2);
+   res = EqnEqualDirectedDeref(eq1, eq2, d1, d2);
    EqnSwapSidesSimple(eq2);
    return res;
 }
@@ -1691,10 +2031,10 @@ bool EqnSubsumeDirected(Eqn_p subsumer, Eqn_p subsumed, Subst_p subst)
    PStackPointer backtrack = PStackGetSP(subst);
    bool res;
 
-   res = SubstComputeMatch(subsumer->lterm, subsumed->lterm, subst);
+   res = SubstMatchComplete(subsumer->lterm, subsumed->lterm, subst);
    if(res)
    {
-      res = SubstComputeMatch(subsumer->rterm, subsumed->rterm, subst);
+      res = SubstMatchComplete(subsumer->rterm, subsumed->rterm, subst);
    }
    if(!res)
    {
@@ -1805,14 +2145,15 @@ bool LiteralSubsumeP(Eqn_p subsumer, Eqn_p subsumed)
 
 bool EqnUnifyDirected(Eqn_p eq1, Eqn_p eq2, Subst_p subst)
 {
+   assert(eq1->bank == eq2->bank);
+
    PStackPointer backtrack = PStackGetSP(subst);
    bool res;
 
-   res = SubstComputeMgu(eq1->lterm, eq2->lterm, subst);
+   res = SubstMguComplete(eq1->lterm, eq2->lterm, subst);
    if(res)
    {
-      res = SubstComputeMgu(eq1->rterm,
-                            eq2->rterm, subst);
+      res = SubstMguComplete(eq1->rterm, eq2->rterm, subst);
    }
    if(!res)
    {
@@ -1905,11 +2246,10 @@ bool LiteralUnifyOneWay(Eqn_p eq1, Eqn_p eq2, Subst_p subst, bool swapped)
    {
       EqnSwapSides(eq2);
    }
-   res = SubstComputeMgu(eq1->lterm, eq2->lterm, subst);
+   res = SubstMguComplete(eq1->lterm, eq2->lterm, subst);
    if(res)
    {
-      res = SubstComputeMgu(eq1->rterm,
-                            eq2->rterm, subst);
+      res = SubstMguComplete(eq1->rterm, eq2->rterm, subst);
    }
    if(!res)
    {
@@ -1921,6 +2261,102 @@ bool LiteralUnifyOneWay(Eqn_p eq1, Eqn_p eq2, Subst_p subst, bool swapped)
    }
    return res;
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnSyntaxCompare()
+//
+//   Induce a total ordering on equations (modulo  commutativity, but
+//   ignoring properties, including polarity). Assumes that terms are
+//   perfectly shared. Equality literals are smaller than
+//   non-equational literals, the rest is done by comparing term bank
+//   entry_no.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+int EqnSyntaxCompare(const void* l1, const void* l2)
+{
+   const Eqn_p eq1 = (const Eqn_p) l1;
+   const Eqn_p eq2 = (const Eqn_p) l2;
+   long e1, e2;
+
+   //printf("EqnSyntaxCompare()\n");
+   //EqnPrint(stdout, eq1, false, true);
+   //printf("\n");
+   //EqnPrint(stdout, eq2, false, true);
+   //printf("\n");
+
+   if(EqnIsEquLit(eq1) && !EqnIsEquLit(eq2))
+   {
+      return -1;
+   }
+   if(EqnIsEquLit(eq2) &&  !EqnIsEquLit(eq1))
+   {
+      return 1;
+   }
+   e1 = MAX(eq1->lterm->entry_no,eq1->rterm->entry_no);
+   e2 = MAX(eq2->lterm->entry_no,eq2->rterm->entry_no);
+   if(e1<e2)
+   {
+      return -1;
+   }
+   if(e1>e2)
+   {
+      return 1;
+   }
+   e1 = MIN(eq1->lterm->entry_no,eq1->rterm->entry_no);
+   e2 = MIN(eq2->lterm->entry_no,eq2->rterm->entry_no);
+   if(e1<e2)
+   {
+      return -1;
+   }
+   if(e1>e2)
+   {
+      return 1;
+   }
+   return 0;
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: LiteralSyntaxCompare()
+//
+//   Induce a total ordering on literals (modulo
+//   commutativity). Assumes that terms are perfectly shared. Negative
+//   literals are bigger than positive ones, equality literals are
+//   smaller than non-equational literals, the rest is done by
+//   comparing term bank entry_no.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+int LiteralSyntaxCompare(const void* l1, const void* l2)
+{
+   const Eqn_p eq1 = (const Eqn_p) l1;
+   const Eqn_p eq2 = (const Eqn_p) l2;
+
+   if(EqnIsPositive(eq1) && !EqnIsPositive(eq2))
+   {
+      return -1;
+   }
+   if(EqnIsPositive(eq2) && !EqnIsPositive(eq1))
+   {
+      return 1;
+   }
+   return EqnSyntaxCompare(l1, l2);
+}
+
+
 
 
 
@@ -1960,11 +2396,11 @@ bool EqnOrient(OCB_p ocb, Eqn_p eq)
    }
    else
    {
-      /* printf("EqnOrient: ");
-         TermPrint(stdout, eq->lterm, eq->bank->sig, DEREF_ALWAYS);
-         printf(" # ");
-         TermPrint(stdout, eq->rterm, eq->bank->sig, DEREF_ALWAYS);
-         printf("\n");*/
+      /*printf("EqnOrient: ");
+        TermPrint(stdout, eq->lterm, eq->bank->sig, DEREF_ALWAYS);
+        printf(" "COMCHAR" ");
+        TermPrint(stdout, eq->rterm, eq->bank->sig, DEREF_ALWAYS);
+        printf("\n");*/
       relation = TOCompare(ocb, eq->lterm, eq->rterm, DEREF_ALWAYS, DEREF_ALWAYS);
    }
    switch(relation)
@@ -2036,6 +2472,55 @@ bool EqnGreater(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
 
 /*-----------------------------------------------------------------------
 //
+// Function:
+//
+//
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+CompareResult tfo_literal_compare(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
+{
+   if(ocb->lit_cmp==LCTFOEqMax)
+   {
+      if(EqnIsEquLit(eq1) && !EqnIsEquLit(eq2))
+      {
+         return to_greater;
+      }
+      if(!EqnIsEquLit(eq1) && EqnIsEquLit(eq2))
+      {
+         return to_lesser;
+      }
+      if(!EqnIsEquLit(eq1) && !TermIsTopLevelFreeVar(eq1->lterm)
+                           && !TermIsTopLevelFreeVar(eq2->lterm)) /* both non-equational! */
+      {
+         return OCBFunCompare(ocb, eq1->lterm->f_code, eq2->lterm->f_code);
+      }
+   }
+   else if(ocb->lit_cmp==LCTFOEqMin)
+   {
+      if(EqnIsEquLit(eq1) && !EqnIsEquLit(eq2))
+      {
+         return to_lesser;
+      }
+      if(!EqnIsEquLit(eq1) && EqnIsEquLit(eq2))
+      {
+         return to_greater;
+      }
+      if(!EqnIsEquLit(eq1) && !TermIsTopLevelFreeVar(eq1->lterm)
+                           && !TermIsTopLevelFreeVar(eq2->lterm)) /* both non-equational! */
+      {
+         return OCBFunCompare(ocb, eq1->lterm->f_code, eq2->lterm->f_code);
+      }
+   }
+   return to_unknown;
+}
+
+/*-----------------------------------------------------------------------
+//
 // Function: LiteralCompare()
 //
 //   Compare two signed literals L1 and L2:
@@ -2068,6 +2553,8 @@ bool EqnGreater(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
 
 CompareResult LiteralCompare(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
 {
+   CompareResult res;
+
    if(EqnQueryProp(eq1, EPPseudoLit) &&
       !(EqnQueryProp(eq2, EPPseudoLit)))
    {
@@ -2100,10 +2587,17 @@ CompareResult LiteralCompare(OCB_p ocb, Eqn_p eq1, Eqn_p eq2)
          return to_uncomparable;
       }
    }
-   if(ocb->no_lit_cmp)
+   if(ocb->lit_cmp==LCNoCmp)
    {
       return to_uncomparable;
    }
+
+   res = tfo_literal_compare(ocb, eq1, eq2);
+   if((res == to_greater) || (res == to_lesser))
+   {
+      return res;
+   }
+
    if(PropsAreEquiv(eq1, eq2, EPIsPositive))
    {
       return compare_pos_eqns(ocb, eq1, eq2);
@@ -2162,8 +2656,8 @@ PStackPointer SubstNormEqn(Eqn_p eq, Subst_p subst, VarBank_p vars)
 {
    PStackPointer res;
 
-   res = SubstNormTerm(eq->lterm, subst, vars);
-   SubstNormTerm(eq->rterm, subst, vars);
+   res = SubstNormTerm(eq->lterm, subst, vars, eq->bank->sig);
+   SubstNormTerm(eq->rterm, subst, vars, eq->bank->sig);
 
    return res;
 }
@@ -2175,6 +2669,7 @@ PStackPointer SubstNormEqn(Eqn_p eq, Subst_p subst, VarBank_p vars)
 //
 //   Compute the weight of an equation. Weights of potentially maximal
 //   sides are multiplied by max_multiplier.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2183,7 +2678,7 @@ PStackPointer SubstNormEqn(Eqn_p eq, Subst_p subst, VarBank_p vars)
 /----------------------------------------------------------------------*/
 
 double EqnWeight(Eqn_p eq, double max_multiplier, long vweight, long
-                 fweight)
+                 fweight, double app_var_mult)
 {
    double res;
 
@@ -2196,7 +2691,93 @@ double EqnWeight(Eqn_p eq, double max_multiplier, long vweight, long
       res = (double)TermWeight(eq->rterm, vweight, fweight) *
          max_multiplier;
    }
-   res += ((double)TermWeight(eq->lterm, vweight, fweight) * max_multiplier);
+   res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
+   res += TERM_APPLY_APP_VAR_MULT((double)TermWeight(eq->lterm, vweight, fweight)
+                                  * max_multiplier,
+                                  eq->lterm, app_var_mult);
+
+   return res;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnDAGWeight()
+//
+//   Compute the DAG weight of an equation. Weights of potentially
+//   maximal sides are cpmputed first, and are multiplied by
+//   max_multiplier. If new_eqn is set, the equation is treated as a
+//   stand-alone structure. If new_terms is set, the two terms are
+//   treated as stand-alone structures.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets TPOpFlag
+//
+/----------------------------------------------------------------------*/
+
+double  EqnDAGWeight(Eqn_p eq, double uniqmax_multiplier,
+                     double max_multiplier, long vweight, long fweight,
+                     long dup_weight, bool new_eqn, bool new_terms)
+{
+   double res;
+   long lweight, rweight;
+
+   if(new_eqn)
+   {
+      EqnTermDelProp(eq, TPOpFlag);
+   }
+   else if(new_terms)
+   {
+      TermDelPropOpt(eq->lterm, TPOpFlag);
+   }
+   lweight = TermDAGWeight(eq->lterm, fweight, vweight, dup_weight, false);
+   rweight = TermDAGWeight(eq->rterm, fweight, vweight, dup_weight, new_terms);
+   //printf("(%ld/%ld)\n", lweight, rweight);
+
+   if(EqnIsOriented(eq))
+   {
+      res = uniqmax_multiplier*max_multiplier*(double)lweight;
+      res += (double)rweight;
+   }
+   else
+   {
+      res = max_multiplier*(double)lweight;
+      res += max_multiplier*(double)rweight;
+   }
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnDAGWeight2()
+//
+//   Alternative DAG weight of an equation, inspired by Twee
+//   (Smallbone:CADE-202, but details via personal email): Terms are
+//   treated as individual DAGs, the bigger weight of both terms is
+//   boosted by a multiplier. Term order is not considered.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets TPOpFlag
+//
+/----------------------------------------------------------------------*/
+
+double EqnDAGWeight2(Eqn_p eq, double maxw_multiplier,
+                     long vweight, long fweight, long dup_weight)
+{
+   double res;
+   long lweight, rweight;
+
+   lweight = TermDAGWeight(eq->lterm, fweight, vweight, dup_weight, true);
+   rweight = TermDAGWeight(eq->rterm, fweight, vweight, dup_weight, true);
+   //printf("(%ld/%ld)\n", lweight, rweight);
+
+   if(rweight > lweight)
+   {
+      SWAP(lweight, rweight);
+   }
+   res = maxw_multiplier*lweight+rweight;
 
    return res;
 }
@@ -2208,6 +2789,7 @@ double EqnWeight(Eqn_p eq, double max_multiplier, long vweight, long
 //
 //   As EqnWeight(), but use weighted FSum instead of plain term
 //   weight.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables:
 //
@@ -2216,27 +2798,48 @@ double EqnWeight(Eqn_p eq, double max_multiplier, long vweight, long
 /----------------------------------------------------------------------*/
 
 double EqnFunWeight(Eqn_p eq, double max_multiplier, long vweight,
-                    long flimit, long *fweights, long default_fweight)
+                    long flimit, long *fweights, long default_fweight,
+                    double app_var_mult, long* typefreqs)
 {
    double res;
 
-   res = (double)TermFsumWeight(eq->rterm, vweight, flimit, fweights, default_fweight);
+   res = (double)TermFsumWeight(eq->rterm, vweight, flimit, fweights, default_fweight,
+                                typefreqs);
+   res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
 
    if(!EqnIsOriented(eq))
    {
       res *= max_multiplier;
    }
 
-   res += (double)TermFsumWeight(eq->lterm, vweight, flimit, fweights, default_fweight) * max_multiplier;
+   res += TERM_APPLY_APP_VAR_MULT(
+      (double)TermFsumWeight(eq->lterm, vweight, flimit, fweights,
+                             default_fweight, typefreqs) * max_multiplier,
+      eq->lterm, app_var_mult);
 
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: EqnTermExtWeight()
+//
+//   Compute the weight of a literal as an extension of an arbitrary term
+//   weight function. Modifiers are applied, several extensions are
+//   supported (standard - sum literal/term weights, subterms - sum
+//   weights of all subterms, or take the maximum subterm weight).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 double EqnTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 {
    double res;
-   
-   if(EqnIsOriented(eq))
+
+   if (EqnIsOriented(eq))
    {
       res = TermExtWeight(eq->rterm, twe);
    }
@@ -2245,7 +2848,7 @@ double EqnTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
       res = TermExtWeight(eq->rterm, twe) * twe->max_term_multiplier;
    }
    res += (TermExtWeight(eq->lterm, twe) * twe->max_term_multiplier);
-   
+
    return res;
 }
 
@@ -2255,6 +2858,7 @@ double EqnTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 //
 //   Compute the non-linear weight of an equation. Weights of
 //   potentially maximal sides are multiplied by max_multiplier.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2263,7 +2867,8 @@ double EqnTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 /----------------------------------------------------------------------*/
 
 double EqnNonLinearWeight(Eqn_p eq, double max_multiplier, long
-                          vlweight, long vweight, long fweight)
+                          vlweight, long vweight, long fweight,
+                          double app_var_mult)
 {
    double res;
 
@@ -2276,8 +2881,11 @@ double EqnNonLinearWeight(Eqn_p eq, double max_multiplier, long
       res = (double)TermNonLinearWeight(eq->rterm, vlweight, vweight,
                                         fweight) * max_multiplier;
    }
-   res += ((double)TermNonLinearWeight(eq->lterm, vlweight, vweight,
-                                       fweight) * max_multiplier);
+   res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
+   res += TERM_APPLY_APP_VAR_MULT(
+            (double)(TermNonLinearWeight(eq->lterm, vlweight, vweight,
+                                       fweight) * max_multiplier),
+            eq->lterm, app_var_mult);
 
    return res;
 }
@@ -2288,6 +2896,7 @@ double EqnNonLinearWeight(Eqn_p eq, double max_multiplier, long
 // Function: EqnSymTypeWeight()
 //
 //   Compute the symbol type weight of an equation.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2297,7 +2906,7 @@ double EqnNonLinearWeight(Eqn_p eq, double max_multiplier, long
 
 double  EqnSymTypeWeight(Eqn_p eq, double max_multiplier, long
                          vweight, long fweight, long cweight, long
-                         pweight)
+                         pweight, double app_var_mult)
 {
    double res;
 
@@ -2311,8 +2920,10 @@ double  EqnSymTypeWeight(Eqn_p eq, double max_multiplier, long
       res = (double)TermSymTypeWeight(eq->rterm, vweight, fweight,
                                       cweight, pweight) * max_multiplier;
    }
-   res += ((double)TermSymTypeWeight(eq->lterm, vweight, fweight,
-                                     cweight, pweight) * max_multiplier);
+   res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
+   res += TERM_APPLY_APP_VAR_MULT((double)(TermSymTypeWeight(eq->lterm, vweight, fweight,
+                                      cweight, pweight) * max_multiplier),
+                                      eq->lterm, app_var_mult);
 
    return res;
 }
@@ -2321,7 +2932,8 @@ double  EqnSymTypeWeight(Eqn_p eq, double max_multiplier, long
 //
 // Function: EqnMaxWeight()
 //
-//   Compute the maximum of the weighs of the terms of an equation/
+//   Compute the maximum of the weighs of the terms of an equation.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2329,12 +2941,13 @@ double  EqnSymTypeWeight(Eqn_p eq, double max_multiplier, long
 //
 /----------------------------------------------------------------------*/
 
-double EqnMaxWeight(Eqn_p eq, long vweight, long fweight)
+double EqnMaxWeight(Eqn_p eq, long vweight, long fweight, double app_var_mult)
 {
    double lweight = TermWeight(eq->lterm, vweight, fweight);
    double rweight = TermWeight(eq->rterm, vweight, fweight);
 
-   return MAX(lweight, rweight);
+   return MAX(TERM_APPLY_APP_VAR_MULT(lweight, eq->lterm, app_var_mult),
+              TERM_APPLY_APP_VAR_MULT(rweight, eq->rterm, app_var_mult));
 }
 
 
@@ -2344,7 +2957,8 @@ double EqnMaxWeight(Eqn_p eq, long vweight, long fweight)
 //
 //   Compute the weight of an equation. Weights of potentially maximal
 //   sides are multiplied by max_multiplier. The equal-Predicate is
-//   counted with weight fweight, $true is not counted.
+//   counted with weight fweight, $true is not counted. Applied variable
+//   terms are multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2353,7 +2967,7 @@ double EqnMaxWeight(Eqn_p eq, long vweight, long fweight)
 /----------------------------------------------------------------------*/
 
 double EqnCorrectedWeight(Eqn_p eq, double max_multiplier, long
-                          vweight, long fweight)
+                          vweight, long fweight, double app_var_mult)
 {
    double res;
 
@@ -2369,12 +2983,14 @@ double EqnCorrectedWeight(Eqn_p eq, double max_multiplier, long
             max_multiplier;
       }
       res += fweight; /* Count the equal-predicate */
+      res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
    }
    else
    {
       res = 0;
    }
-   res += ((double)TermWeight(eq->lterm, vweight, fweight) * max_multiplier);
+   res += TERM_APPLY_APP_VAR_MULT((double)TermWeight(eq->lterm, vweight, fweight) * max_multiplier,
+                                     eq->lterm, app_var_mult);
 
    return res;
 }
@@ -2386,7 +3002,8 @@ double EqnCorrectedWeight(Eqn_p eq, double max_multiplier, long
 //
 //   Compute the weight of an equation. Weights of potentially maximal
 //   sides are multiplied by max_multiplier. The equal-Predicate is
-//   counted with weight fweight, $true is not counted.
+//   counted with weight fweight, $true is not counted. Applied variable's
+//   weight is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2396,7 +3013,7 @@ double EqnCorrectedWeight(Eqn_p eq, double max_multiplier, long
 
 double EqnCorrectedNonLinearWeight(Eqn_p eq, double max_multiplier,
                                    long vlweight, long vweight, long
-                                   fweight)
+                                   fweight, double app_var_mult)
 {
    double res;
 
@@ -2413,14 +3030,15 @@ double EqnCorrectedNonLinearWeight(Eqn_p eq, double max_multiplier,
                                            vweight, fweight) *
             max_multiplier;
       }
+      res = TERM_APPLY_APP_VAR_MULT(res, eq->rterm, app_var_mult);
       res += fweight; /* Count the equal-predicate */
    }
    else
    {
       res = 0;
    }
-   res += ((double)TermNonLinearWeight(eq->lterm, vlweight, vweight,
-                                       fweight) * max_multiplier);
+   res += TERM_APPLY_APP_VAR_MULT(((double)TermNonLinearWeight(eq->lterm, vlweight, vweight,
+                                       fweight) * max_multiplier), eq->lterm, app_var_mult);
 
    return res;
 }
@@ -2442,7 +3060,7 @@ long EqnMaxTermPositions(Eqn_p eqn)
 {
    long res = TermWeight(eqn->lterm, 1, 1);
 
-   if(EqnIsOriented(eqn))
+   if(!EqnIsOriented(eqn))
    {
       res += TermWeight(eqn->rterm, 1, 1);
    }
@@ -2484,6 +3102,8 @@ long EqnInferencePositions(Eqn_p eqn)
 //   is applied to positive literals. If count_eq_encoding is true,
 //   count $true and ignore the equal-predicate, otherwise ignore
 //   $true and count the equal-predicate for equations only.
+//   Applied variable's weights are multiplied by app_var_mult.
+//
 //
 // Global Variables: -
 //
@@ -2493,14 +3113,14 @@ long EqnInferencePositions(Eqn_p eqn)
 
 double  LiteralWeight(Eqn_p eq, double max_term_multiplier, double
                       max_literal_multiplier, double
-                      pos_multiplier, long vweight, long fweight, bool
-                      count_eq_encoding)
+                      pos_multiplier, long vweight, long fweight,
+                      double app_var_mult, bool count_eq_encoding)
 {
    double res;
 
    res = count_eq_encoding?
-      EqnWeight(eq, max_term_multiplier, vweight, fweight):
-      EqnCorrectedWeight(eq, max_term_multiplier, vweight, fweight);
+      EqnWeight(eq, max_term_multiplier, vweight, fweight, app_var_mult):
+      EqnCorrectedWeight(eq, max_term_multiplier, vweight, fweight, app_var_mult);
 
 
    if(EqnIsMaximal(eq))
@@ -2522,6 +3142,7 @@ double  LiteralWeight(Eqn_p eq, double max_term_multiplier, double
 //
 //   As LiteralWeight(), but use individual functgion symbol
 //   weights. The eq encoding is always counted.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2536,12 +3157,15 @@ double  LiteralFunWeight(Eqn_p eq,
                          long vweight,
                          long flimit,
                          long *fweights,
-                         long default_fweight)
+                         long default_fweight,
+                         double app_var_mult,
+                         long* typefreqs)
 {
    double res;
 
    res = EqnFunWeight(eq, max_term_multiplier, vweight, flimit,
-                      fweights, default_fweight);
+                      fweights, default_fweight, app_var_mult,
+                      typefreqs);
 
    if(EqnIsMaximal(eq))
    {
@@ -2554,19 +3178,34 @@ double  LiteralFunWeight(Eqn_p eq,
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: LiteralTermExtWeight()
+//
+//   Compute the weight of a literal as an extension of an arbitrary term
+//   weight function. Modifiers are applied, several extensions are
+//   supported (standard - sum literal/term weights, subterms - sum
+//   weights of all subterms, or take the maximum subterm weight).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 double  LiteralTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 {
    double res;
 
    res = EqnTermExtWeight(eq, twe);
 
-   if(EqnIsMaximal(eq))
+   if (EqnIsMaximal(eq))
    {
-      res = res*(twe->max_literal_multiplier);
+      res *= twe->max_literal_multiplier;
    }
-   if(EqnIsPositive(eq))
+   if (EqnIsPositive(eq))
    {
-      res = res*(twe->pos_eq_multiplier);
+      res *= twe->pos_eq_multiplier;
    }
    return res;
 }
@@ -2581,6 +3220,7 @@ double  LiteralTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 //   is applied to positive literals. If count_eq_encoding is true,
 //   count $true and ignore the equal-predicate, otherwise ignore
 //   $true and count the equal-predicate for equations only.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2591,16 +3231,16 @@ double  LiteralTermExtWeight(Eqn_p eq, TermWeightExtension_p twe)
 double  LiteralNonLinearWeight(Eqn_p eq, double max_term_multiplier,
                                double max_literal_multiplier, double
                                pos_multiplier, long vlweight, long
-                               vweight, long fweight, bool
+                               vweight, long fweight, double app_var_mult, bool
                                count_eq_encoding)
 {
    double res;
 
    res = count_eq_encoding?
       EqnNonLinearWeight(eq, max_term_multiplier, vlweight, vweight,
-                         fweight):
+                         fweight, app_var_mult):
       EqnCorrectedNonLinearWeight(eq, max_term_multiplier, vlweight,
-                                  vweight, fweight);
+                                  vweight, fweight, app_var_mult);
 
 
    if(EqnIsMaximal(eq))
@@ -2624,6 +3264,7 @@ double  LiteralNonLinearWeight(Eqn_p eq, double max_term_multiplier,
 //   sides, max_literal_multiplier to maxinal literals, pos_multiplier
 //   is applied to positive literals. Different weights are used for
 //   predicate symbols, constants, function symbols and variables.
+//   Weight of applied variables is multiplied with app_var_mult.
 //
 // Global Variables: -
 //
@@ -2634,12 +3275,13 @@ double  LiteralNonLinearWeight(Eqn_p eq, double max_term_multiplier,
 double LiteralSymTypeWeight(Eqn_p eq, double max_term_multiplier,
                             double max_literal_multiplier, double
                             pos_multiplier, long vweight, long
-                            fweight, long cweight, long pweight)
+                            fweight, long cweight, long pweight,
+                            double app_var_mult)
 {
    double res;
 
    res = EqnSymTypeWeight(eq, max_term_multiplier, vweight, fweight,
-                          cweight, pweight);
+                          cweight, pweight, app_var_mult);
 
 
    if(EqnIsMaximal(eq))
@@ -2740,6 +3382,82 @@ long EqnCollectSubterms(Eqn_p eqn, PStack_p collector)
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: EqnHasAppVar()
+//
+//   Does eq have an applied variable at any side?
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool EqnHasAppVar(Eqn_p eq)
+{
+   assert(eq && eq->lterm && eq->rterm);
+   return TermIsAppliedFreeVar(eq->lterm) || TermIsAppliedFreeVar(eq->rterm);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListMapTerms()
+//
+//   Map all terms in the equation list using f.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets the OpFlag of newly collected terms.
+//
+/----------------------------------------------------------------------*/
+
+void EqnMap(Eqn_p lit, TermMapper_p f, void* arg)
+{
+   Term_p lterm = f(arg, lit->lterm);
+   Term_p rterm = f(arg, lit->rterm);
+   DBGTermCheckUnownedSubterm(stdout, lterm, "EqnMapL1");
+   DBGTermCheckUnownedSubterm(stdout, rterm, "EqnMapL2");
+   bool negate = false;
+   TB_p bank = lit->bank;
+
+   if(lterm == bank->false_term)
+   {
+      lterm = bank->true_term;
+      negate = !negate;
+   }
+   if(rterm == bank->false_term)
+   {
+      rterm = bank->true_term;
+      negate = !negate;
+   }
+   if(lterm == bank->true_term)
+   {
+      SWAP(lterm, rterm);
+   }
+   if(rterm != bank->true_term)
+   {
+      EqnSetProp(lit, EPIsEquLiteral);
+   }
+   else
+   {
+      EqnDelProp(lit, EPIsEquLiteral);
+   }
+
+   if(negate)
+   {
+      EqnFlipProp(lit, EPIsPositive);
+   }
+
+   if(lterm != lit->lterm)
+   {
+      EqnDelProp(lit, EPMaxIsUpToDate);
+      EqnDelProp(lit, EPIsOriented);
+   }
+
+   lit->lterm = lterm;
+   lit->rterm = rterm;
+}
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */

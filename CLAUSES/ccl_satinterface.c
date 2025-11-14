@@ -20,6 +20,7 @@
   -----------------------------------------------------------------------*/
 
 #include "ccl_satinterface.h"
+#include <cte_idx_fp.h>
 
 
 
@@ -28,6 +29,7 @@
 /*---------------------------------------------------------------------*/
 
 #define PICOSAT_BUFSIZE 200
+
 
 char* GroundingStratNames[] =
 {
@@ -132,7 +134,7 @@ static void litstate_add_satclause(int* state, SatClause_p clause)
    assert(state);
    assert(clause);
 
-   for(i = 0; i<clause->lit_no; i++)
+   for(i=0; i<clause->lit_no; i++)
    {
       lit = clause->literals[i];
       if(lit > 0)
@@ -331,8 +333,58 @@ bool prefer_global_min_freq(FunCode f1, FunCode f2, long* conj_dist_array,
    return (dist_array[f1] < dist_array[f2]);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: sat_clause_not_pure()
+//
+//   Does the SAT clause have no pure literals?
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
+bool sat_clause_not_pure(SatClause_p cl)
+{
+   return !cl->has_pure_lit;
+}
 
+/*-----------------------------------------------------------------------
+//
+// Function: export_to_solver()
+//
+//   Adds the clauses that satisfy filter to the solver state. filter
+//   can be NULL in which case all the clauses are added.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void export_to_solver(SatSolver_p solver, SatClauseSet_p set, SatClauseFilter filter)
+{
+   PStackPointer i;
+   SatClause_p clause;
+
+   assert(set);
+
+   PStackReset(set->exported);
+   for(i=0; i<PStackGetSP(set->set); i++)
+   {
+      clause = PStackElementP(set->set, i);
+      if(filter == NULL || filter(clause))
+      {
+         picosat_add_lits(solver, clause->literals);
+         PStackPushP(set->exported, clause);
+      }
+   }
+   if(PStackGetSP(set->exported) != picosat_added_original_clauses(solver))
+   {
+      Error("PicoSAT communication is broken.", INTERFACE_ERROR);
+   }
+}
 
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
@@ -342,9 +394,10 @@ bool prefer_global_min_freq(FunCode f1, FunCode f2, long* conj_dist_array,
 //
 // Function: SatClauseAlloc()
 //
-//   Allocate an empy, unlinked propositional clause with space for a
-//   given number of literals. Note that the literals are not
-//   initialized (not even to 0).
+//   Allocate an empty, unlinked propositional clause with space for a
+//   given number of literals. Allocates space for lit_no+1 literals,
+//   where the last literal is 0 (to support efficient integration with
+//   PicoSAT). Note that other literals are not initialized (not even to 0).
 //
 // Global Variables: -
 //
@@ -358,11 +411,13 @@ SatClause_p SatClauseAlloc(int lit_no)
 
    handle->has_pure_lit = false;
    handle->lit_no       = lit_no;
-   handle->literals     = SizeMalloc(handle->lit_no*sizeof(int));
+   handle->literals     = SizeMalloc((lit_no+1)*sizeof(int));
+   handle->literals[handle->lit_no] = 0;
    handle->source       = NULL;
 
    return handle;
 }
+
 
 /*-----------------------------------------------------------------------
 //
@@ -380,7 +435,7 @@ void SatClauseFree(SatClause_p junk)
 {
    assert(junk);
 
-   SizeFree(junk->literals, junk->lit_no*sizeof(int));
+   SizeFree(junk->literals, (junk->lit_no+1)*sizeof(int));
    SatClauseCellFree(junk);
 }
 
@@ -406,8 +461,10 @@ SatClauseSet_p SatClauseSetAlloc(void)
    set->max_lit = 0;
    set->renumber_index = NULL; // We create this lazily when we know
                                // the first index!
-   set->set = PStackAlloc();
-
+   set->set      = PStackAlloc();
+   set->exported = PStackAlloc();
+   set->core_size = 0;
+   set->set_size_limit = -1;
    return set;
 }
 
@@ -438,6 +495,7 @@ void SatClauseSetFree(SatClauseSet_p junk)
       SatClauseFree(clause);
    }
    PStackFree(junk->set);
+   PStackFree(junk->exported);
    SatClauseSetCellFree(junk);
 }
 
@@ -448,7 +506,6 @@ void SatClauseSetFree(SatClauseSet_p junk)
 //
 //    Encode the instantiated clause as a SatClause, store it in set,
 //    and return it.
-//
 // Global Variables:
 //
 // Side Effects    :
@@ -464,11 +521,12 @@ SatClause_p SatClauseCreateAndStore(Clause_p clause, SatClauseSet_p set)
    assert(clause);
    assert(set);
 
-   /* printf("# PGClause: "); */
-   /* ClausePrint(stdout, clause, true); */
-   /* printf("\n=>"); */
-   /* EqnListPrintDeref(stdout, clause->literals, "|", DEREF_ONCE); */
-   /* printf("\n"); */
+   if(set->set_size_limit != -1 &&
+         PStackGetSP(set->set) >= set->set_size_limit)
+   {
+      return NULL;
+   }
+
 
    handle = SatClauseAlloc(ClauseLiteralNumber(clause));
    handle->source = clause;
@@ -479,6 +537,7 @@ SatClause_p SatClauseCreateAndStore(Clause_p clause, SatClauseSet_p set)
       assert(i<handle->lit_no);
       handle->literals[i] = sat_translate_literal(lit, set);
    }
+
    PStackPushP(set->set, handle);
    return handle;
 }
@@ -538,12 +597,11 @@ void SatClauseSetPrint(FILE* out, SatClauseSet_p set)
 }
 
 
-
 /*-----------------------------------------------------------------------
 //
-// Function: SatClauseSetPrintNonPure()
+// Function: SatClauseSetExportToSolver()
 //
-//   Print a SatClauseSet.
+//   Exports all clauses to solver.
 //
 // Global Variables: -
 //
@@ -551,28 +609,10 @@ void SatClauseSetPrint(FILE* out, SatClauseSet_p set)
 //
 /----------------------------------------------------------------------*/
 
-void SatClauseSetPrintNonPure(FILE* out, SatClauseSet_p set, long pure)
+void SatClauseSetExportToSolver(SatSolver_p solver, SatClauseSet_p set)
 {
-   PStackPointer i;
-   SatClause_p clause;
-
-   assert(set);
-
-   fprintf(out, "c Skipping %ld pure clauses\n", pure);
-   fprintf(out, "p cnf %d %ld\n", set->max_lit, PStackGetSP(set->set)-pure);
-
-   for(i=0; i<PStackGetSP(set->set); i++)
-   {
-      clause = PStackElementP(set->set, i);
-      if(!clause->has_pure_lit)
-      {
-         SatClausePrint(out, clause);
-      }
-   }
-   //printf("0\n");
+   export_to_solver(solver, set, NULL);
 }
-
-
 
 
 /*-----------------------------------------------------------------------
@@ -593,17 +633,20 @@ long SatClauseSetImportClauseSet(SatClauseSet_p satset, ClauseSet_p set)
    Clause_p handle;
    assert(satset);
    assert(set);
+   int added = 0;
 
    for(handle = set->anchor->succ;
        handle != set->anchor;
-       handle = handle->succ)
+       handle = handle->succ, added++)
    {
-      SatClauseCreateAndStore(handle, satset);
+      if(!SatClauseCreateAndStore(handle, satset))
+      {
+         break;
+      }
    }
-   return ClauseSetCardinality(set);
+
+   return added;
 }
-
-
 
 
 /*-----------------------------------------------------------------------
@@ -634,20 +677,20 @@ Subst_p SubstPseudoGroundVarBank(VarBank_p vars)
    for (i=0; i < PDArraySize(vars->varstacks); i++)
    {
       varstack = PDArrayElementP(vars->varstacks, i);
-      // printf("# varstack: %p\n", varstack);
-      if (varstack)
+      // printf(COMCHAR" varstack: %p\n", varstack);
+      if(varstack)
       {
          size = PStackGetSP(varstack);
-         // printf("# varstack size: %ld\n", size);
+         // printf(COMCHAR" varstack size: %ld\n", size);
          if(size)
          {
             norm = PStackElementP(varstack,0);
-            // printf("# varstack[1]: %p\n", norm);
-            for(j=1; j< size; j++)
+            // printf(COMCHAR" varstack[1]: %p\n", norm);
+            for(j=0; j< size; j++)
             {
                current = PStackElementP(varstack,j);
-               // printf("# varstack[%ld]: %p\n", j, current);
-               if(current)
+               // printf(COMCHAR" varstack[%ld]: %p\n", j, current);
+               if(current && !current->binding)
                {
                   SubstAddBinding(subst, current, norm);
                }
@@ -685,30 +728,34 @@ Subst_p SubstGroundVarBankFirstConst(TB_p terms, bool norm_const)
    for (i=0; i < PDArraySize(vars->varstacks); i++)
    {
       varstack = PDArrayElementP(vars->varstacks, i);
-      // printf("# varstack: %p\n", varstack);
+      //printf(COMCHAR" varstack: %p\n", varstack);
       if (varstack)
       {
          size = PStackGetSP(varstack);
-         // printf("# varstack size: %ld\n", size);
-         backup = PStackElementP(varstack,0);
+         //printf(COMCHAR" varstack size: %ld\n", size);
+         if(size)
+         {
+            backup = PStackElementP(varstack,0);
+            assert(backup->type->type_uid == i);
 
-         norm = TBGetFirstConstTerm(terms, i);
-         if(!norm)
-         {
-            norm = backup;
-         }
-         else if(norm_const)
-         {
-            norm = TermFollowRWChain(norm);
-         }
-         // printf("# varstack[1]: %p\n", norm);
-         for(j=0; j< size; j++)
-         {
-            current = PStackElementP(varstack,j);
-            // printf("# varstack[%ld]: %p\n", j, current);
-            if(current)
+            norm = TBGetFirstConstTerm(terms, backup->type);
+            if(!norm)
             {
-               SubstAddBinding(subst, current, norm);
+               norm = backup;
+            }
+            else if(norm_const)
+            {
+               norm = TermFollowRWChain(norm);
+            }
+            // printf(COMCHAR" varstack[1]: %p\n", norm);
+            for(j=0; j< size; j++)
+            {
+               current = PStackElementP(varstack,j);
+               // printf(COMCHAR" varstack[%ld]: %p\n", j, current);
+               if(current && !current->binding)
+               {
+                  SubstAddBinding(subst, current, norm);
+               }
             }
          }
       }
@@ -721,7 +768,7 @@ Subst_p SubstGroundVarBankFirstConst(TB_p terms, bool norm_const)
 //
 // Function: SubstGroundFreqBased()
 //
-//   Generate a grounding substitution using occurance-count based
+//   Generate a grounding substitution using occurrence-count based
 //   preference functions.
 //
 // Global Variables: -
@@ -736,7 +783,7 @@ Subst_p SubstGroundFreqBased(TB_p terms, ClauseSet_p clauses,
    Subst_p subst = SubstAlloc();
    VarBank_p vars = terms->vars;
    VarBankStack_p varstack;
-   long i, j, size, dist_arr_size;
+   long sort, j, size, dist_arr_size;
    Term_p current, norm, backup;
    long *conj_dist_array, *dist_array;
 
@@ -751,33 +798,38 @@ Subst_p SubstGroundFreqBased(TB_p terms, ClauseSet_p clauses,
    ClauseSetAddSymbolDistribution(clauses, dist_array);
    ClauseSetAddConjSymbolDistribution(clauses, conj_dist_array);
 
-   for (i=0; i < PDArraySize(vars->varstacks); i++)
+   for (sort=0; sort < PDArraySize(vars->varstacks); sort++)
    {
-      varstack = PDArrayElementP(vars->varstacks, i);
-      // printf("# varstack: %p\n", varstack);
+      varstack = PDArrayElementP(vars->varstacks, sort);
+      //printf(COMCHAR" varstack: %p\n", varstack);
       if (varstack)
       {
          size = PStackGetSP(varstack);
-         // printf("# varstack size: %ld\n", size);
-         backup = PStackElementP(varstack,0);
+         //printf(COMCHAR" varstack size: %ld\n", size);
+         if(size)
+         {
+            backup = PStackElementP(varstack,0);
+            assert(backup->type->type_uid == sort);
 
-         norm = TBGetFreqConstTerm(terms, i, conj_dist_array, dist_array, is_better);
-         if(!norm)
-         {
-            norm = backup;
-         }
-         else if(norm_const)
-         {
-            norm = TermFollowRWChain(norm);
-         }
-         // printf("# varstack[1]: %p\n", norm);
-         for(j=1; j< size; j++)
-         {
-            current = PStackElementP(varstack,j);
-            // printf("# varstack[%ld]: %p\n", j, current);
-            if(current)
+            norm = TBGetFreqConstTerm(terms, backup->type,
+                                      conj_dist_array, dist_array, is_better);
+            if(!norm)
             {
-               SubstAddBinding(subst, current, norm);
+               norm = backup;
+            }
+            else if(norm_const)
+            {
+               norm = TermFollowRWChain(norm);
+            }
+            // printf(COMCHAR" varstack[1]: %p\n", norm);
+            for(j=0; j< size; j++)
+            {
+               current = PStackElementP(varstack,j);
+               // printf(COMCHAR" varstack[%ld]: %p\n", j, current);
+               if(current)
+               {
+                  SubstAddBinding(subst, current, norm);
+               }
             }
          }
       }
@@ -787,6 +839,24 @@ Subst_p SubstGroundFreqBased(TB_p terms, ClauseSet_p clauses,
 
    return subst;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: SatClauseSetExportToSolverNonPure()
+//
+//   Exports non-pure clauses to solver.
+//
+// Global Variables: -
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void SatClauseSetExportToSolverNonPure(SatSolver_p solver, SatClauseSet_p set)
+{
+   export_to_solver(solver, set, sat_clause_not_pure);
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -809,7 +879,7 @@ long SatClauseSetImportProofState(SatClauseSet_p satset, ProofState_p state,
    assert(satset);
    assert(state);
 
-   // printf("# SatClauseSetImportProofState()\n");
+   //printf(COMCHAR" SatClauseSetImportProofState()\n");
 
    switch(strat)
    {
@@ -857,10 +927,10 @@ long SatClauseSetImportProofState(SatClauseSet_p satset, ProofState_p state,
                                                   norm_const);
          break;
    default:
-         assert(false && "Unimplmented grounding strategy");
+         assert(false && "Unimplemented grounding strategy");
          break;
    }
-   // printf("# Pseudogrounded()\n");
+   // printf(COMCHAR" Pseudogrounded()\n");
 
    res += SatClauseSetImportClauseSet(satset, state->processed_pos_rules);
    res += SatClauseSetImportClauseSet(satset, state->processed_pos_eqns);
@@ -871,7 +941,6 @@ long SatClauseSetImportProofState(SatClauseSet_p satset, ProofState_p state,
    SubstDelete(pseudogroundsubst);
    return res;
 }
-
 
 
 
@@ -903,7 +972,6 @@ long SatClauseSetMarkPure(SatClauseSet_p satset)
    for(i=0; i< PStackGetSP(satset->set); i++)
    {
       clause = PStackElementP(satset->set, i);
-      clause->has_pure_lit = false;
       litstate_add_satclause(litstate, clause);
       clause->has_pure_lit = false;
    }
@@ -917,12 +985,43 @@ long SatClauseSetMarkPure(SatClauseSet_p satset)
          pure_clauses++;
       }
    }
-
    SizeFree(litstate, sizeof(int)*(satset->max_lit+1));
 
    return pure_clauses;
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: sat_extract_core()
+//
+//   Extracts the original clauses pointing to the unsatisfiable core
+//   and pushes them onto core.
+//
+// Global Variables: -
+//
+// Side Effects    : Reads input
+//
+/----------------------------------------------------------------------*/
+
+long sat_extract_core(SatClauseSet_p satset, PStack_p core, SatSolver_p solver)
+{
+   SatClause_p satclause;
+   long        nr_exported = PStackGetSP(satset->exported);
+   long        res = 0;
+
+   for(long id=0; id<nr_exported; id++)
+   {
+      if(picosat_coreclause(solver, id))
+      {
+         res++;
+         satclause = PStackElementP(satset->exported, id);
+         PStackPushP(core, satclause->source);
+      }
+   }
+
+   return res;
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -937,45 +1036,79 @@ long SatClauseSetMarkPure(SatClauseSet_p satset)
 //
 /----------------------------------------------------------------------*/
 
-Clause_p SatClauseSetCheckUnsat(SatClauseSet_p satset)
+ProverResult SatClauseSetCheckUnsat(SatClauseSet_p satset, Clause_p *empty,
+                                    SatSolver_p solver,
+                                    int sat_check_decision_limit)
 {
-   static char buffer[PICOSAT_BUFSIZE];
+   ProverResult res;
+   int          solverres;
+   Clause_p     parent;
 
-   long pure = 0;
-   Clause_p res = NULL;
-   char *file, *data;
-   FILE *fp, *picores;
-   DStr_p cmd = DStrAlloc();
+   SatClauseSetMarkPure(satset);
+   SatClauseSetExportToSolverNonPure(solver, satset);
 
-   pure = SatClauseSetMarkPure(satset);
+   //printf(COMCHAR" XXXXX Decision level: %d\n", sat_check_decision_limit);
+   solverres = picosat_sat(solver, sat_check_decision_limit);
+   //printf(COMCHAR" YYYYY Solver done\n");
 
-   // printf("# SatCheck()... %ld marked pure\n", pure);
-
-   file = TempFileName();
-   fp   = SecureFOpen(file, "w");
-   SatClauseSetPrintNonPure(fp, satset, pure);
-   SecureFClose(fp);
-
-   DStrAppendStr(cmd, "picosat -L 1 ");
-   DStrAppendStr(cmd, file);
-   picores = popen(DStrView(cmd), "r");
-
-   while((data = fgets(buffer, PICOSAT_BUFSIZE, picores)))
+   switch(solverres)
    {
-      //fprintf(GlobalOut, "# PICO: %s", data);
-      if(strcmp(data, "s UNSATISFIABLE\n") == 0)
-      {
-         fprintf(GlobalOut, "# SatCheck found unsatisfiable ground set");
-         res = EmptyClauseAlloc();
-      }
+   case PICOSAT_SATISFIABLE:
+         res = PRSatisfiable;
+         break;
+   case PICOSAT_UNSATISFIABLE:
+         res = PRUnsatisfiable;
+         break;
+   default:
+         res = PRGaveUp;
    }
-   pclose(picores);
-   TempFileRemove(file);
-   FREE(file);
-   DStrFree(cmd);
+
+   if(res == PRUnsatisfiable)
+   {
+      PStack_p unsat_core = PStackAlloc();
+      fprintf(GlobalOut, COMCHAR" SatCheck found unsatisfiable ground set\n");
+      *empty = EmptyClauseAlloc();
+      sat_extract_core(satset, unsat_core, solver);
+      satset->core_size = PStackGetSP(unsat_core);
+      parent = PStackPopP(unsat_core);
+      ClausePushDerivation(*empty, DCSatGen, parent, NULL);
+      while(!PStackEmpty(unsat_core))
+      {
+         parent = PStackPopP(unsat_core);
+         ClausePushDerivation(*empty, DCCnfAddArg, parent, NULL);
+      }
+      PStackFree(unsat_core);
+   }
+
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: SatClauseSetCheckAndGetCore()
+//
+//   Checks for unsatisfiability and extracts the unsat core in the case
+//   of unsatisfiability. If core is found true is returned.
+//
+// Global Variables: -
+//
+// Side Effects    : Runs external SAT solver, file operations, ...
+//
+/----------------------------------------------------------------------*/
+
+bool SatClauseSetCheckAndGetCore(SatClauseSet_p satset,
+                                 SatSolver_p solver,
+                                 PStack_p unsat_core)
+{
+   SatClauseSetMarkPure(satset);
+   SatClauseSetExportToSolverNonPure(solver, satset);
+   int solverres = picosat_sat(solver, 10000);
+   if(solverres == PICOSAT_UNSATISFIABLE)
+   {
+      sat_extract_core(satset, unsat_core, solver);
+   }
+   return solverres == PICOSAT_UNSATISFIABLE;
+}
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */

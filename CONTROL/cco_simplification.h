@@ -1,10 +1,10 @@
 /*-----------------------------------------------------------------------
 
-File  : cco_simplification.h
+  File  : cco_simplification.h
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Global control function used with simplification.
 
@@ -14,12 +14,11 @@ Contents
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Changes
 
-<1> Mon Jun  8 14:49:49 MET DST 1998
-    New
+  Created: Mon Jun  8 14:49:49 MET DST 1998
 
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #ifndef CCO_SIMPLIFICATION
 
@@ -44,42 +43,34 @@ Changes
 void     ClauseMoveSimplified(GlobalIndices_p gindices,
                               Clause_p clause,
                               ClauseSet_p tmp_set,
-                              ClauseSet_p archive);
+                              ClauseSet_p archive,
+                              bool lambda_demod);
 
 bool     RemoveRewritableClauses(OCB_p ocb, ClauseSet_p from,
-             ClauseSet_p into,
+                                 ClauseSet_p into,
                                  ClauseSet_p archive,
                                  Clause_p new_demod, SysDate nf_date,
-                                 GlobalIndices_p gindices);
+                                 GlobalIndices_p gindices,
+                                 bool lambda_demod);
 bool     RemoveRewritableClausesIndexed(OCB_p ocb, ClauseSet_p into,
                                         ClauseSet_p archive,
                                         Clause_p new_demod, SysDate nf_date,
-                                        GlobalIndices_p gindices);
+                                        GlobalIndices_p gindices,
+                                        bool lambda_demod);
 
 long ClauseSetUnitSimplify(ClauseSet_p set, Clause_p simplifier,
-            ClauseSet_p tmp_set, ClauseSet_p archive,
-                           GlobalIndices_p gindices);
+                           ClauseSet_p tmp_set, ClauseSet_p archive,
+                           GlobalIndices_p gindices, bool lambda_demod);
 
 long     RemoveContextualSRClauses(ClauseSet_p from,
-               ClauseSet_p into,
+                                   ClauseSet_p into,
                                    ClauseSet_p archive,
                                    Clause_p simplifier,
-                                   GlobalIndices_p gindices);
+                                   GlobalIndices_p gindices,
+                                   bool lambda_demod);
 
 #endif
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-
-
-
-
-
-
-
-

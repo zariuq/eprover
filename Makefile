@@ -9,28 +9,25 @@
 #
 # Changes
 #
-# <1> Sun Jul  6 22:55:11 MET DST 1997
-#     New
-# <2> Mon Jan 12 14:05:24 MET 1998
-#     Extended for DOC directory
-# <3> Fri Mar 13 17:09:13 MET 1998
-#     Extended for CLAUSES directory
+# Created: Sun Jul  6 22:55:11 MET DST 1997
 #
 #------------------------------------------------------------------------
 
-.PHONY: all depend remove_links clean cleandist default_config debug_config distrib fulldistrib top links tags rebuild install config remake documentation E man
+.PHONY: all depend remove_links clean cleandist default_config debug_config distrib fulldistrib top links tags rebuild install config remake documentation E man starexec starexec-src
 
 include Makefile.vars
 
 # Project specific variables
 
-PROJECT  = E
 
-LIBS     = BASICS INOUT TERMS ORDERINGS CLAUSES PROPOSITIONAL LEARN \
+PROJECT  = $(shell basename `pwd`)
+
+LIBS     = CONTRIB BASICS INOUT TERMS ORDERINGS CLAUSES PROPOSITIONAL LEARN \
            PCL2 HEURISTICS CONTROL
 HEADERS  = $(LIBS) EXTERNAL PROVER
-CODE     = $(LIBS) SIMPLE_APPS EXTERNAL CONTRIB PROVER
+CODE     = $(LIBS) SIMPLE_APPS EXTERNAL PROVER
 PARTS    = $(CODE) DOC
+
 
 all: E
 
@@ -46,11 +43,12 @@ depend:
 
 remove_links:
 	@if [ -d include ]; then\
-		cd include; touch does_exist.h; rm *.h;\
+		cd include; rm -f *.h;\
 	fi;
 	@if [ -d lib ]; then\
-		cd lib;     touch does_exist.a; rm *.a;\
+		cd lib;     rm -f *.a;\
 	fi;
+	@rm -f PROVER/picosat
 
 clean: remove_links
 	@for subdir in $(PARTS); do\
@@ -58,10 +56,10 @@ clean: remove_links
 	done;
 
 cleandist: clean
-	@touch dummy~ PROVER/dummy~
-	@rm *~ */*~
+	@rm -f *~ */*~
 
 default_config:
+	./configure
 	@cat Makefile.vars| \
 	gawk '/^NODEBUG/{print "NODEBUG    = -DNDEBUG -DFAST_EXIT";next}/^MEMDEBUG/{print "MEMDEBUG   = # -DCLB_MEMORY_DEBUG # -DCLB_MEMORY_DEBUG2";next}/^DEBUGGER/{print "DEBUGGER   = # -g -ggdb";next}/^PROFFLAGS/{print "PROFFLAGS  = # -pg";next}{print}' > __tmpmake__;mv __tmpmake__ Makefile.vars
 
@@ -70,8 +68,13 @@ debug_config:
 	@cat Makefile.vars| \
 	gawk '/^NODEBUG/{print "NODEBUG    = # -DNDEBUG -DFAST_EXIT";next}/^MEMDEBUG/{print "MEMDEBUG   = -DCLB_MEMORY_DEBUG # -DCLB_MEMORY_DEBUG2";next}{print}' > __tmpmake__;mv __tmpmake__ Makefile.vars
 
+commit_id:
+	echo '#define ECOMMITID "'`git rev-parse HEAD`'"' > PROVER/e_gitcommit.h
+
+
 # Build a distribution
-distrib: man documentation cleandist default_config
+distrib: default_config commit_id man documentation cleandist
+	@echo $(MYVAR)
 	@echo "Did you think about: "
 	@echo " - Changing the bibliographies to local version"
 	@echo " - increasing the dev version number and committing to git?"
@@ -87,41 +90,70 @@ fulldistrib: man documentation cleandist default_config
 	@cd ..; $(TAR) cf - $(PROJECT)|$(GZIP) - -c > $(PROJECT)_FULL.tgz
 
 # Build StarExec package. This is not supposed to be super-portable
-
+# StarExec runs all binaries from its local bin/, so we cheat
 
 starexec:
-	touch $(STAREXECPATH)
 	echo $(STAREXECPATH)
-	rm -r $(STAREXECPATH)
-	./configure --prefix=$(STAREXECPATH)
+	rm -rf $(STAREXECPATH)
+	find . -name ".#*"  -exec rm {} \;
+	make clean
+	./configure --bindir="."
 	make
+	./configure --prefix=$(STAREXECPATH)
 	make install
 
-	cp etc/STAREXEC2.0/starexec_run* $(STAREXECPATH)/bin
+	make clean
+	./configure --bindir="." --enable-ho
+	make
+	./configure --prefix=$(STAREXECPATH) --enable-ho
+	make install
+
+	cp etc/STAREXEC3.0/starexec_run* $(STAREXECPATH)/bin
 	$(eval E_VERSION=`$$(STAREXECPATH)/bin/eprover --version | cut -d' ' -f1-2| sed -e 's/ /-/'`)
 	cd $(STAREXECPATH); zip -r $(E_VERSION).zip bin man
+
+starexec-src:
+	echo $(STAREXECPATH)
+	rm -rf $(STAREXECPATH)
+	mkdir $(STAREXECPATH)
+	find . -name ".#*"  -exec rm {} \;
+	make distrib
+	cp ../E.tgz $(STAREXECPATH)
+	make clean
+	./configure --bindir="."
+	make
+	./configure --prefix=$(STAREXECPATH)
+	make install
+
+	cp etc/STAREXEC3.0/starexec_run* $(STAREXECPATH)/bin
+	cp etc/starexec_build $(STAREXECPATH)
+	$(eval E_VERSION=`$$(STAREXECPATH)/bin/eprover --version | cut -d' ' -f1-2| sed -e 's/ /-/'`)
+	cd $(STAREXECPATH); zip -r $(E_VERSION)_src.zip bin man E.tgz starexec_build
+
+
 
 # Make all library parts
 top: E
 
 # Create symbolic links
 links: remove_links
-	@mkdir -p include;
-	@cd include;\
-	for subdir in $(HEADERS); do\
-		for file in ../$$subdir/*.h; do\
-			$(LN) $$file .;\
-		done;\
-	done;
-	@mkdir -p lib;
+	@mkdir -p include
+	@cd include; find .. -not -path '../include/*' -name "[^.]*.h" -exec $(LN) {} \;
+	@mkdir -p lib
+#	@cd lib;find .. -not -path '../lib/*' -name "[^.]*.a" -exec $(LN) {} \;
 	@cd lib;\
-	for subdir in $(LIBS); do\
-		$(LN) ../$$subdir/$$subdir.a .;\
-	done;
+        for subdir in $(LIBS); do\
+                $(LN) ../$$subdir/$$subdir.a .;\
+        done;
+# @cd PROVER; $(LN) $(PICOSAT)/picosat
+
+
 
 tags:
-	etags */*.c */*.h
-	cd PYTHON; make ptags
+	etags-emacs `find . \( -name "*.[ch]" -or -name "*.py" \) -and \( -not -path "*include*" -and -not -name ".#*" \)`
+#ctags-exuberant -e -R .
+# etags */*.c */*.h
+# cd PYTHON; make ptags
 
 # Rebuilding from scratch
 rebuild:
@@ -139,20 +171,21 @@ config:
 
 
 # Configure and copy executables to the installation directory
-install: top
+install:
 	-sh -c 'mkdir -p $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/eprover      $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/epclextract  $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/e_stratpar   $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/eground      $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/e_ltb_runner $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/$(EPROVER_BIN) $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/eprover-ho     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/epclextract    $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/e_stratpar     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/eground        $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/e_ltb_runner   $(EXECPATH)'
 	-sh -c 'development_tools/e_install PROVER/e_deduction_server $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/e_axfilter   $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/checkproof   $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/ekb_create   $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/ekb_delete   $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/ekb_ginsert  $(EXECPATH)'
-	-sh -c 'development_tools/e_install PROVER/ekb_insert   $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/e_axfilter     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/checkproof     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/ekb_create     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/ekb_delete     $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/ekb_ginsert    $(EXECPATH)'
+	-sh -c 'development_tools/e_install PROVER/ekb_insert     $(EXECPATH)'
 	-sh -c 'development_tools/e_install CONTRIB/picosat-965/picosat $(EXECPATH)'
 	-sh -c 'mkdir -p $(MANPATH)'
 	-sh -c 'development_tools/e_install DOC/man/eprover.1      $(MANPATH)'
@@ -172,15 +205,16 @@ install: top
 # Also remake documentation
 remake: config rebuild documentation
 
-documentation:
+README: README.md
+	grep -v '```' README.md > README
+
+documentation: README
 	cd DOC; $(MAKE)
 
 man: E
 	mkdir -p DOC/man
-	help2man -N -i DOC/bug_reporting PROVER/eproof       > DOC/man/eproof.1
-	help2man -N -i DOC/bug_reporting PROVER/eproof_ram   > DOC/man/eproof_ram.1
 	help2man -N -i DOC/bug_reporting PROVER/eprover      > DOC/man/eprover.1
-	help2man -N -i DOC/bug_reporting PROVER/e_stratpar   > DOC/man/_stratpar.1
+	help2man -N -i DOC/bug_reporting PROVER/e_stratpar   > DOC/man/e_stratpar.1
 	help2man -N -i DOC/bug_reporting PROVER/eground      > DOC/man/eground.1
 	help2man -N -i DOC/bug_reporting PROVER/epclextract  > DOC/man/epclextract.1
 	help2man -N -i DOC/bug_reporting PROVER/e_ltb_runner > DOC/man/e_ltb_runner.1
@@ -197,3 +231,10 @@ E: links
 	@for subdir in $(CODE); do\
 		cd $$subdir; touch Makefile.dependencies; $(MAKE); cd ..;\
 	done;
+
+J ?= 4
+benchpress-quick:
+	@echo "run provers on example problems..."
+	benchpress run -j $(J) -c benchpress.sexp --task eprover-quick-test --progress
+
+.PHONY: benchpress

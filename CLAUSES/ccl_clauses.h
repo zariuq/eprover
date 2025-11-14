@@ -22,6 +22,7 @@
 
 #define CCL_CLAUSES
 
+#include <clb_fixdarrays.h>
 #include <ccl_neweval.h>
 #include <ccl_eqnlist.h>
 #include <ccl_clauseinfo.h>
@@ -41,7 +42,16 @@ typedef enum
    CPInputFormula      = 2*CPInitial,     /* _Really_ initial
                                            * clause/formula in TSTP
                                            * sense */
-   CPIsProcessed       = 2*CPInputFormula, /* Clause has been processed
+   CPIsDead            = 2*CPInputFormula,/* Clause is victim of
+                                           * back-simplification. This
+                                           * marks the actual
+                                           * archived clause object,
+                                           * while ClauseIsIRVictim
+                                           * blow marks the logical
+                                           * clause (i.e. it is
+                                           * inherited by the alive
+                                           * copy.  */
+   CPIsProcessed       = 2*CPIsDead ,     /* Clause has been processed
                                             * previously */
    CPIsOriented        = 2*CPIsProcessed, /* Term and literal
                                              comparisons are up to
@@ -67,6 +77,7 @@ typedef enum
    CPTypeMask          = CPType1|CPType2|CPType3,
    CPTypeUnknown       = 0,               /* Also used as wildcard */
    CPTypeAxiom         = CPType1,         /* Clause is Axiom */
+   // CPTypeHoDefinition  = CPType1|CPType4, /* Clause is a higher-order definition */
    CPTypeHypothesis    = CPType2,         /* Clause is Hypothesis */
    CPTypeConjecture    = CPType1|CPType2, /* Clause is Conjecture */
    CPTypeLemma         = CPType3,         /* Clause is Lemma */
@@ -111,9 +122,13 @@ typedef enum
                                            * and hence can only be
                                            * rewritten in limited
                                            * ways. */
-   CPIsRelevant     = 2*CPLimitedRW       /* Clause is selected as
+   CPIsRelevant     = 2*CPLimitedRW,       /* Clause is selected as
                                            * relevant for a proof
                                            * attempt (used by SInE). */
+   CPIsPureInjectivity = 2*CPIsRelevant,    /* Clause is non-instantiated
+                                              injectivity axiom */
+   CPIsLambdaDef = 2*CPIsPureInjectivity  /* Formula is recognized as a
+                                             lambda definition */
 }FormulaProperties;
 
 
@@ -129,8 +144,8 @@ typedef struct clause_cell
    SysDate               date;        /* ...at which this clause
                                          became a demodulator */
    Eqn_p                 literals;    /* List of literals */
-   short                 neg_lit_no;  /* Negative literals */
-   short                 pos_lit_no;  /* Positive literals */
+   int                   neg_lit_no;  /* Negative literals */
+   int                   pos_lit_no;  /* Positive literals */
    FormulaProperties     properties;  /* Anything we want to note at
                                          the clause? */
    long                  weight;      /* ClauseStandardWeight()
@@ -150,10 +165,7 @@ typedef struct clause_cell
    long                  proof_size;  /* How many (generating)
                                          inferences were necessary to
                                          create this clause? */
-   PTree_p               children;    /* Which can be removed if this
-                                         clause changes significantly */
-   struct clause_cell*   parent1;     /* Parents need to be notified */
-   struct clause_cell*   parent2;     /* if their children are removed! */
+   FixedDArray_p         feature_vec; /* For subsumption indexing */
    struct clausesetcell* set;         /* Is the clause in a set? */
    struct clause_cell*   pred;        /* For clause sets = doubly  */
    struct clause_cell*   succ;        /* linked lists */
@@ -163,7 +175,6 @@ typedef struct clause_cell
    double       watch_relevance;      /* Watchlist relevance (only for
                                          generated clauses) */
 }ClauseCell, *Clause_p;
-
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */
@@ -248,8 +259,7 @@ bool     ClauseIsSemEmpty(Clause_p clause);
 
 #define  ClauseFindNegPureVarLit(clause)                \
    EqnListFindNegPureVarLit((clause)->literals)
-#define  ClauseIsTrivial(clause)                \
-   EqnListIsTrivial(clause->literals)
+bool     ClauseIsTrivial(Clause_p clause);
 
 bool     ClauseHasMaxPosEqLit(Clause_p clause);
 
@@ -286,9 +296,11 @@ bool     ClauseIsACRedundant(Clause_p clause);
 
 bool     ClauseIsRangeRestricted(Clause_p clause);
 bool     ClauseIsAntiRangeRestricted(Clause_p clause);
-bool     ClauseIsTPTPRangeRestricted(Clause_p clause);
+
 bool     ClauseIsStronglyRangeRestricted(Clause_p clause);
 EqnSide  ClauseIsEqDefinition(Clause_p clause, int min_arity);
+void     ClauseExtractHODefinition(Clause_p clause, EqnSide def_side, Term_p *lside, Term_p* rside);
+
 
 Clause_p ClauseCopy(Clause_p clause, TB_p bank);
 Clause_p ClauseFlatCopy(Clause_p clause);
@@ -306,6 +318,7 @@ void     ClausePrintTPTPFormat(FILE* out, Clause_p clause);
 void     ClausePrintLOPFormat(FILE* out, Clause_p clause, bool fullterms);
 
 void     ClausePrint(FILE* out, Clause_p clause, bool fullterms);
+void     ClausePrintDBG(FILE* out, Clause_p clause);
 void     ClausePCLPrint(FILE* out, Clause_p clause, bool fullterms);
 void     ClauseTSTPCorePrint(FILE* out, Clause_p clause, bool fullterms);
 void     ClauseTSTPPrint(FILE* out, Clause_p clause, bool fullterms,
@@ -326,12 +339,7 @@ void     ClauseMarkMaximalTerms(OCB_p ocb, Clause_p clause);
 #define  ClauseMarkMaximalLiterals(ocb, clause)                 \
    EqnListMaximalLiterals((ocb), (clause)->literals)
 
-#define  ClauseDeleteTermProperties(clause, props)              \
-   EqnListDeleteTermProperties((clause)->literals, props)
-
-bool     ClauseParentsAreSubset(Clause_p clause1, Clause_p clause2);
-void     ClauseDetachParents(Clause_p clause);
-void     ClauseRegisterChild(Clause_p clause, Clause_p child);
+//bool     ClauseParentsAreSubset(Clause_p clause1, Clause_p clause2);
 
 void     ClauseAddEvalCell(Clause_p clause, Eval_p evaluation);
 
@@ -339,13 +347,16 @@ void     ClauseRemoveEvaluations(Clause_p clause);
 
 double   ClauseWeight(Clause_p clause, double max_term_multiplier,
                       double max_literal_multiplier, double
-                      pos_multiplier, long vweight, long fweight, bool
-                      count_eq_encoding);
+                      pos_multiplier, long vweight, long fweight,
+                      double app_var_mult, bool count_eq_encoding);
 
 double ClauseFunWeight(Clause_p clause, double max_term_multiplier,
                        double max_literal_multiplier, double
                        pos_multiplier, long vweight, long flimit,
-                       long *fweights, long default_fweight);
+                       long *fweights, long default_fweight,
+                       double app_var_mult, long* typefreqs);
+
+double ClauseTermExtWeight(Clause_p clause, TermWeightExtension_p twe);
 
 double ClauseTermExtWeight(Clause_p clause, TermWeightExtension_p twe);
 
@@ -353,13 +364,15 @@ double ClauseNonLinearWeight(Clause_p clause, double
                              max_term_multiplier, double
                              max_literal_multiplier, double
                              pos_multiplier, long vlweight, long
-                             vweight, long fweight, bool
+                             vweight, long fweight,
+                             double app_var_mult, bool
                              count_eq_encoding);
 double ClauseSymTypeWeight(Clause_p clause, double
                            max_term_multiplier, double
                            max_literal_multiplier, double
                            pos_multiplier, long vweight, long
-                           fweight, long cweight, long pweight);
+                           fweight, long cweight, long pweight,
+                           double app_var_mult);
 
 
 double   ClauseStandardWeight(Clause_p clause);
@@ -368,7 +381,7 @@ double   ClauseOrientWeight(Clause_p clause, double
                             unorientable_literal_multiplier,
                             double max_literal_multiplier, double
                             pos_multiplier, long vweight, long
-                            fweight, bool count_eq_encoding);
+                            fweight, double app_var_mult, bool count_eq_encoding);
 
 #define  ClauseDepth(clause) EqnListDepth((clause)->literals)
 
@@ -393,6 +406,8 @@ Clause_p ClauseNormalizeVars(Clause_p clause, VarBank_p fresh_vars);
 
 #define  ClauseAddSymbolDistribution(clause, dist_array)                \
    EqnListAddSymbolDistribution((clause)->literals, (dist_array))
+#define  ClauseAddTypeDistribution(clause, type_array)                \
+   EqnListAddTypeDistribution((clause)->literals, (type_array))
 #define  ClauseAddSymbolDistExist(clause, dist_array, exists)           \
    EqnListAddSymbolDistExist((clause)->literals, (dist_array), (exists))
 
@@ -403,17 +418,26 @@ Clause_p ClauseNormalizeVars(Clause_p clause, VarBank_p fresh_vars);
    EqnListComputeFunctionRanks((clause)->literals, (rank_array), (count))
 #define  ClauseCollectVariables(clause,tree)                    \
    EqnListCollectVariables((clause)->literals,(tree))
+#define  ClauseCollectFCodes(clause,tree)                    \
+   EqnListCollectFCodes((clause)->literals,(tree))
 
 #define  ClauseAddFunOccs(clause, f_occur, res_stack)                   \
    EqnListAddFunOccs((clause)->literals, (f_occur), (res_stack))
 
 long     ClauseCollectSubterms(Clause_p clause, PStack_p collector);
+
 long     ClauseReturnFCodes(Clause_p clause, PStack_p f_codes);
 
 #define CLAUSE_ENSURE_DERIVATION(clause)                                \
    {if(!(clause)->derivation){(clause)->derivation=PStackVarAlloc(3);}}
 
 bool    ClauseIsUntyped(Clause_p clause);
+
+bool    ClauseQueryLiteral(Clause_p clause, bool (*query_fun)(Eqn_p));
+bool    ClauseRecognizeChoice(IntMap_p choice_symbols_map, Clause_p cl);
+long    ClauseCollectGroundTerms(Clause_p clause, PTree_p *res, bool top_only, bool pos_lits, bool neg_lits);
+
+
 
 #endif
 

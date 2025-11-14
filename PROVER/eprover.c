@@ -8,13 +8,13 @@
 
   Main program for the E equational theorem prover.
 
-  Copyright 1998-2018 by the authors.
+  Copyright 1998-2024 by the authors.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-  Created: Tue Jun  9 01:32:15 MET DST 1998 - New.
+  Created: Tue Jun  9 01:32:15 MET DST 1998
 
 -----------------------------------------------------------------------*/
 
@@ -28,10 +28,14 @@
 #include <cio_signals.h>
 #include <ccl_unfold_defs.h>
 #include <ccl_formulafunc.h>
-#include <cte_simplesorts.h>
+#include <cte_simpletypes.h>
 #include <cco_scheduling.h>
 #include <e_version.h>
-#include <pcl_protocol.h>
+#include <cte_lambda.h>
+#include <cco_ho_inferences.h>
+#include <che_new_autoschedule.h>
+#include <cco_preprocessing.h>
+#include <sys/mman.h>
 
 
 /*---------------------------------------------------------------------*/
@@ -51,30 +55,35 @@ PERF_CTR_DEFINE(SatTimer);
 
 char              *outname = NULL;
 char              *watchlist_filename = NULL;
-char              *watchlist_dirname = NULL;
+char              *parse_strategy_filename = NULL;
+char              *select_strategy = NULL;
+char              *print_strategy = NULL;
 HeuristicParms_p  h_parms;
 FVIndexParms_p    fvi_parms;
 bool              print_sat = false,
    print_full_deriv = false,
    print_statistics = false,
+   proof_statistics = false,
    filter_sat = false,
    print_rusage = false,
    print_pid = false,
    print_version = false,
    outinfo = false,
    error_on_empty = false,
-   no_preproc = false,
-   no_eq_unfold = false,
    pcl_full_terms = true,
    indexed_subsumption = true,
+   syntax_only = false,
+   print_formulas = false,
    prune_only = false,
-   new_cnf = true,
    cnf_only = false,
    inf_sys_complete = true,
    assume_inf_sys_complete = false,
    incomplete = false,
    conjectures_are_questions = false,
-   strategy_scheduling = false;
+   app_encode = false,
+   strategy_scheduling = false,
+   serialize_schedule = false,
+   force_pre_schedule = true;
 ProofOutput       print_derivation = PONone;
 long              proc_training_data;
 
@@ -84,21 +93,24 @@ long              step_limit = LONG_MAX,
    proc_limit = LONG_MAX,
    unproc_limit = LONG_MAX,
    total_limit = LONG_MAX,
+   cores       = 1,
    generated_limit = LONG_MAX,
-   eqdef_maxclauses = DEFAULT_EQDEF_MAXCLAUSES,
-   relevance_prune_level = 0,
-   miniscope_limit = 1000;
+   relevance_prune_level = 0;
 long long tb_insert_limit = LLONG_MAX;
+bool lift_lambdas = true;
+int num_cpus = 1;
+UnifMode unif_mode = SingleUnif;
 
-int eqdef_incrlimit = DEFAULT_EQDEF_INCRLIMIT,
-   force_deriv_output = 0;
-char              *outdesc = DEFAULT_OUTPUT_DESCRIPTOR,
-   *filterdesc = DEFAULT_FILTER_DESCRIPTOR;
+int force_deriv_output = 0;
+char  *outdesc = DEFAULT_OUTPUT_DESCRIPTOR,
+      *filterdesc = DEFAULT_FILTER_DESCRIPTOR;
 PStack_p          wfcb_definitions, hcb_definitions;
-char              *sine=NULL;
 pid_t              pid = 0;
+bool               auto_conf = false;
+double             clausification_time_part=0.02;
 
 FunctionProperties free_symb_prop = FPIgnoreProps;
+
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -111,8 +123,41 @@ void print_help(FILE* out);
 /*                         Internal Functions                          */
 /*---------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------
+//
+// Function: set_limits()
+//
+//   Sets time and memory limits.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory, input, may terminate with error.
+//
+/----------------------------------------------------------------------*/
 
+void set_limits(rlim_t hard_time_limit, rlim_t soft_time_limit, rlim_t mem_limit)
+{
+   if((hard_time_limit!=RLIM_INFINITY)||(soft_time_limit!=RLIM_INFINITY))
+   {
+      if(soft_time_limit!=RLIM_INFINITY)
+      {
+         SetSoftRlimitErr(RLIMIT_CPU, SoftTimeLimit, "RLIMIT_CPU (E-Soft)");
+         TimeLimitIsSoft = true;
+      }
+      else
+      {
+         SetSoftRlimitErr(RLIMIT_CPU, hard_time_limit, "RLIMIT_CPU (E-Hard)");
+         TimeLimitIsSoft = false;
+      }
 
+      if(SetSoftRlimit(RLIMIT_CORE, 0)!=RLimSuccess)
+      {
+         perror("eprover");
+         Warning("Cannot prevent core dumps!");
+      }
+   }
+   SetMemoryLimit(mem_limit);
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -140,10 +185,14 @@ ProofState_p parse_spec(CLState_p state,
    StrTree_p skip_includes = NULL;
    long parsed_ax_no;
 
+   if(state->argc ==  0)
+   {
+      CLStateInsertArg(state, "-");
+   }
    proofstate = ProofStateAlloc(free_symb_prop_local);
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL, true);
       ScannerSetFormat(in, parse_format_local);
       if(parse_format_local == AutoFormat && in->format == TSTPFormat)
       {
@@ -157,7 +206,6 @@ ProofState_p parse_spec(CLState_p state,
       {
          DocOutputFormat = pcl_format;
       }
-
       FormulaAndClauseSetParse(in,
                                proofstate->f_axioms,
                                proofstate->watchlist,
@@ -169,6 +217,10 @@ ProofState_p parse_spec(CLState_p state,
    }
    VERBOUT2("Specification read\n");
 
+   ProofStateProcessDistinct(proofstate);
+
+   VERBOUT2("$distinct directives processed\n");
+
    proofstate->has_interpreted_symbols =
       FormulaSetHasInterpretedSymbol(proofstate->f_axioms);
    parsed_ax_no = ProofStateAxNo(proofstate);
@@ -176,13 +228,14 @@ ProofState_p parse_spec(CLState_p state,
    if(error_on_empty_local && (parsed_ax_no == 0))
    {
 #ifdef PRINT_SOMEERRORS_STDOUT
-      fprintf(GlobalOut, "# Error: Input file contains no clauses or formulas\n");
+      fprintf(GlobalOut, COMCHAR" Error: Input file contains no clauses or formulas\n");
       TSTPOUT(GlobalOut, "InputError");
 #endif
       Error("Input file contains no clauses or formulas", OTHER_ERROR);
    }
    *ax_no = parsed_ax_no;
 
+   //printf("Returning set\n");
    return proofstate;
 }
 
@@ -202,15 +255,131 @@ static void print_info(void)
 {
    if(print_pid)
    {
-      fprintf(GlobalOut, "# Pid: %lld\n", (long long)pid);
+      fprintf(GlobalOut, COMCHAR" Pid: %lld\n", (long long)pid);
       fflush(GlobalOut);
    }
    if(print_version)
    {
-      fprintf(GlobalOut, "# Version: " VERSION "\n");
+      fprintf(GlobalOut, COMCHAR" Version: %s\n", VERSION);
       fflush(GlobalOut);
    }
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: strategy_io()
+//
+//   Write and/or read the search strategy parameters. Moved here to
+//   declutter main.
+//
+// Global Variables: -
+//
+// Side Effects    : I/O, may change h_parms, may terminate the
+//                   program (if print_strategy is set).
+//
+/----------------------------------------------------------------------*/
+
+void strategy_io(HeuristicParms_p h_parms, PStack_p hcb_definitions)
+{
+   if(parse_strategy_filename)
+   {
+      Scanner_p in = CreateScanner(StreamTypeFile, parse_strategy_filename,
+                                   true, NULL, true);
+      HeuristicParmsParseInto(in,h_parms,true);
+      if(h_parms->heuristic_def)
+      {
+         PStackPushP(hcb_definitions, h_parms->heuristic_def);
+      }
+      DestroyScanner(in);
+   }
+   if(select_strategy)
+   {
+      GetHeuristicWithName(select_strategy, h_parms);
+   }
+
+   if(print_strategy)
+   {
+      if(strcmp(print_strategy, ">all-strats<")==0)
+      {
+         StrategiesPrintPredefined(GlobalOut, false);
+      }
+      else if(strcmp(print_strategy, ">all-names<")==0)
+      {
+         StrategiesPrintPredefined(GlobalOut, true);
+      }
+      else
+      {
+         if(strcmp(print_strategy, ">current-strategy<")!=0)
+         {
+            GetHeuristicWithName(print_strategy, h_parms);
+         }
+         HeuristicParmsPrint(GlobalOut, h_parms);
+      }
+      exit(NO_ERROR);
+   }
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: handle_auto_mode_preproc()
+//
+//   Handle (raw) classification and preprocessing scheduling for
+//   auto-mode and auto-schedule mode. Moved here to declutter
+//   main().
+//
+// Global Variables: print_rusage, num_cpus, serialize_schedule
+//
+// Side Effects    : Runs the raw classifier, runs the high-level
+//                   scheduler, sets the preprocessing schedule.
+//
+/----------------------------------------------------------------------*/
+
+int handle_auto_modes_preproc(ProofState_p proofstate,
+                              HeuristicParms_p h_parms,
+                              Schedule_p *preproc_schedule,
+                              SpecLimits_p *limits,
+                              RawSpecFeature_p raw_features,
+                              rlim_t wc_sched_limit)
+{
+   int sched_idx = -1;
+
+   *limits = CreateDefaultSpecLimits();
+
+   RawSpecFeaturesCompute(raw_features, proofstate);
+   RawSpecFeaturesClassify(raw_features, *limits, RAW_DEFAULT_MASK);
+   *preproc_schedule = GetPreprocessingSchedule(raw_features->class);
+   fprintf(stdout, COMCHAR" Preprocessing class: %s.\n", raw_features->class);
+   if(strategy_scheduling)
+   {
+      sched_idx = ExecuteScheduleMultiCore(*preproc_schedule, h_parms,
+                                           print_rusage,
+                                           wc_sched_limit,
+                                           true,
+                                           num_cpus,
+                                           serialize_schedule||(num_cpus==1));
+      if (sched_idx != SCHEDULE_DONE)
+      {
+         char* preproc_conf_name = h_parms->heuristic_name;
+         GetHeuristicWithName(preproc_conf_name, h_parms);
+      }
+      else
+      {
+         TSTPOUT(GlobalOut, "GaveUp");
+         exit(RESOURCE_OUT);
+      }
+   }
+   else
+   {
+      assert(auto_conf);
+      GetHeuristicWithName((*preproc_schedule)->heu_name, h_parms);
+      fprintf(stdout, COMCHAR" Configuration: %s\n", (*preproc_schedule)->heu_name);
+   }
+   return sched_idx;
+}
+
+
 
 /*-----------------------------------------------------------------------
 //
@@ -258,48 +427,58 @@ static void print_proof_stats(ProofState_p proofstate,
                               long preproc_removed)
 
 {
-   if(OutputLevel||print_statistics)
+   if(OutputLevel>1||print_statistics)
    {
-      fprintf(GlobalOut, "# Parsed axioms                        : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Parsed axioms                        : %ld\n",
               parsed_ax_no);
-      fprintf(GlobalOut, "# Removed by relevancy pruning/SinE    : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Removed by relevancy pruning/SinE    : %ld\n",
               relevancy_pruned);
-      fprintf(GlobalOut, "# Initial clauses                      : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Initial clauses                      : %ld\n",
               raw_clause_no);
-      fprintf(GlobalOut, "# Removed in clause preprocessing      : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Removed in clause preprocessing      : %ld\n",
               preproc_removed);
       ProofStateStatisticsPrint(GlobalOut, proofstate);
-      fprintf(GlobalOut, "# Clause-clause subsumption calls (NU) : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Clause-clause subsumption calls (NU) : %ld\n",
               ClauseClauseSubsumptionCalls);
-      fprintf(GlobalOut, "# Rec. Clause-clause subsumption calls : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Rec. Clause-clause subsumption calls : %ld\n",
               ClauseClauseSubsumptionCallsRec);
-      fprintf(GlobalOut, "# Non-unit clause-clause subsumptions  : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Non-unit clause-clause subsumptions  : %ld\n",
               ClauseClauseSubsumptionSuccesses);
-      fprintf(GlobalOut, "# Unit Clause-clause subsumption calls : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Unit Clause-clause subsumption calls : %ld\n",
               UnitClauseClauseSubsumptionCalls);
-      fprintf(GlobalOut, "# Rewrite failures with RHS unbound    : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Rewrite failures with RHS unbound    : %ld\n",
               RewriteUnboundVarFails);
-      fprintf(GlobalOut, "# BW rewrite match attempts            : %ld\n",
+      fprintf(GlobalOut, COMCHAR" BW rewrite match attempts            : %ld\n",
               BWRWMatchAttempts);
-      fprintf(GlobalOut, "# BW rewrite match successes           : %ld\n",
+      fprintf(GlobalOut, COMCHAR" BW rewrite match successes           : %ld\n",
               BWRWMatchSuccesses);
-      fprintf(GlobalOut, "# Condensation attempts                : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Condensation attempts                : %ld\n",
               CondensationAttempts);
-      fprintf(GlobalOut, "# Condensation successes               : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Condensation successes               : %ld\n",
               CondensationSuccesses);
 
 #ifdef MEASURE_UNIFICATION
-      fprintf(GlobalOut, "# Unification attempts                 : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Unification attempts                 : %ld\n",
               UnifAttempts);
-      fprintf(GlobalOut, "# Unification successes                : %ld\n",
+      fprintf(GlobalOut, COMCHAR" Unification successes                : %ld\n",
               UnifSuccesses);
 #endif
 #ifdef PDT_COUNT_NODES
-      fprintf(GlobalOut, "# PDT nodes visited                    : %ld\n",
+      fprintf(GlobalOut, COMCHAR" PDT nodes visited                    : %ld\n",
               PDTNodeCounter);
 #endif
-      fprintf(GlobalOut, "# Termbank termtop insertions          : %lld\n",
+      fprintf(GlobalOut, COMCHAR" Termbank termtop insertions          : %lld\n",
               proofstate->terms->insertions);
+      fprintf(GlobalOut, COMCHAR" Search garbage collected termcells   : %lld\n",
+              proofstate->terms->recovered);
+      if(TBPrintDetails)
+      {
+         TBGCCollect(proofstate->terms);
+         fprintf(GlobalOut, COMCHAR" Final garbage collected termcells    : %lld\n",
+                 proofstate->terms->recovered);
+         fprintf(GlobalOut, COMCHAR" Final shared term nodes              : %ld\n",
+                 TBTermNodes(proofstate->terms));
+      }
       PERF_CTR_PRINT(GlobalOut, MguTimer);
       PERF_CTR_PRINT(GlobalOut, SatTimer);
       PERF_CTR_PRINT(GlobalOut, ParamodTimer);
@@ -315,24 +494,24 @@ static void print_proof_stats(ProofState_p proofstate,
       PERF_CTR_PRINT(GlobalOut, ClauseEvalTimer);
 
 #ifdef PRINT_INDEX_STATS
-      fprintf(GlobalOut, "# Backwards rewriting index : ");
+      fprintf(GlobalOut, COMCHAR" Backwards rewriting index : ");
       FPIndexDistribDataPrint(GlobalOut, proofstate->gindices.bw_rw_index);
       fprintf(GlobalOut, "\n");
       /*FPIndexPrintDot(GlobalOut, "rw_bw_index",
         proofstate->gindices.bw_rw_index,
         SubtermTreePrintDot,
         proofstate->signature);*/
-      fprintf(GlobalOut, "# Paramod-from index        : ");
+      fprintf(GlobalOut, COMCHAR" Paramod-from index        : ");
       FPIndexDistribDataPrint(GlobalOut, proofstate->gindices.pm_from_index);
       fprintf(GlobalOut, "\n");
       FPIndexPrintDot(GlobalOut, "pm_from_index",
                       proofstate->gindices.pm_from_index,
                       SubtermTreePrintDot,
                       proofstate->signature);
-      fprintf(GlobalOut, "# Paramod-into index        : ");
+      fprintf(GlobalOut, COMCHAR" Paramod-into index        : ");
       FPIndexDistribDataPrint(GlobalOut, proofstate->gindices.pm_into_index);
       fprintf(GlobalOut, "\n");
-      fprintf(GlobalOut, "# Paramod-neg-atom index    : ");
+      fprintf(GlobalOut, COMCHAR" Paramod-neg-atom index    : ");
       FPIndexDistribDataPrint(GlobalOut, proofstate->gindices.pm_negp_index);
       fprintf(GlobalOut, "\n");
 #endif
@@ -345,7 +524,8 @@ static void print_proof_stats(ProofState_p proofstate,
 //
 // Function: main()
 //
-//   Main entry point of the prover.
+//   Main entry point of the prover. This is where all the cruft
+//   accumulates - sorry!
 //
 // Global Variables: Plenty, mostly flags shared with
 //                   process_options. See list above.
@@ -353,7 +533,6 @@ static void print_proof_stats(ProofState_p proofstate,
 // Side Effects    : Yes ;-)
 //
 /----------------------------------------------------------------------*/
-
 
 int main(int argc, char* argv[])
 {
@@ -374,6 +553,13 @@ int main(int argc, char* argv[])
       parsed_ax_no,
       relevancy_pruned = 0;
    double           preproc_time;
+   SpecLimits_p spec_limits = NULL;
+   RawSpecFeatureCell raw_features;
+   SpecFeatureCell features;
+   int sched_idx = -1;
+   Schedule_p preproc_schedule = NULL;
+   rlim_t wc_sched_limit;
+   Derivation_p deriv;
 
    assert(argv[0]);
 
@@ -381,8 +567,9 @@ int main(int argc, char* argv[])
    INCREASE_STACK_SIZE;
 #endif
 
-   pid = getpid();
    InitIO(NAME);
+   pid = getpid();
+   //setpgid(0, 0);
 
    ESignalSetup(SIGXCPU);
 
@@ -394,24 +581,56 @@ int main(int argc, char* argv[])
    state = process_options(argc, argv);
 
    OpenGlobalOut(outname);
+
    print_info();
-
-
-   if(state->argc ==  0)
-   {
-      CLStateInsertArg(state, "-");
-   }
 
    proofstate = parse_spec(state, parse_format,
                            error_on_empty, free_symb_prop,
                            &parsed_ax_no);
 
-   relevancy_pruned += ProofStateSinE(proofstate, sine);
-   relevancy_pruned += ProofStatePreprocess(proofstate, relevance_prune_level);
-
-   if(strategy_scheduling)
+   if(syntax_only)
    {
-      ExecuteSchedule(StratSchedule, h_parms, print_rusage);
+      if(print_formulas)
+      {
+         FormulaSetPrettyPrintTSTP(GlobalOut, proofstate->f_axioms, true);
+      }
+      else
+      {
+         fprintf(GlobalOut, "\n"COMCHAR" Parsing successful!\n");
+         TSTPOUT(GlobalOut, "Unknown");
+      }
+      goto cleanup1;
+   }
+   wc_sched_limit = ScheduleTimeLimit ? ScheduleTimeLimit : DEFAULT_SCHED_TIME_LIMIT;
+   if(auto_conf || strategy_scheduling)
+   {
+      sched_idx = handle_auto_modes_preproc(proofstate,
+                                            h_parms,
+                                            &preproc_schedule,
+                                            &spec_limits,
+                                            &raw_features,
+                                            wc_sched_limit);
+      CLStateFree(state);
+      state = process_options(argc, argv); // refilling the h_parms
+                                           // with manual user options
+   }
+
+//#ifndef NDEBUG
+   fprintf(stdout, COMCHAR" (lift_lambdas = %d, lambda_to_forall = %d,"
+           "unroll_only_formulas = %d, sine = %s)\n",
+           h_parms->lift_lambdas,
+           h_parms->lambda_to_forall,
+           h_parms->unroll_only_formulas,
+           h_parms->sine);
+//#endif
+
+   relevancy_pruned += ProofStateSinE(proofstate, h_parms->sine);
+   relevancy_pruned += ProofStateRelevancyProcess(proofstate,
+                                                  relevance_prune_level);
+   if(app_encode)
+   {
+      FormulaSetAppEncode(stdout, proofstate->f_axioms);
+      goto cleanup1;
    }
 
    FormulaSetDocInital(GlobalOut, OutputLevel, proofstate->f_axioms);
@@ -419,7 +638,7 @@ int main(int argc, char* argv[])
 
    if(prune_only)
    {
-      fprintf(GlobalOut, "\n# Pruning successful!\n");
+      fprintf(GlobalOut, "\n"COMCHAR" Pruning successful!\n");
       TSTPOUT(GlobalOut, "Unknown");
       goto cleanup1;
    }
@@ -428,10 +647,7 @@ int main(int argc, char* argv[])
    {
       proofstate->state_is_complete = false;
    }
-   if(BuildProofObject)
-   {
-      FormulaSetArchive(proofstate->f_axioms, proofstate->f_ax_archive);
-   }
+   FormulaSetArchive(proofstate->f_axioms, proofstate->f_ax_archive);
    //printf("Alive (-2)!\n");
    if((neg_conjectures =
        FormulaSetPreprocConjectures(proofstate->f_axioms,
@@ -441,62 +657,118 @@ int main(int argc, char* argv[])
    {
       VERBOUT("Negated conjectures.\n");
    }
-   //printf("Alive (-1)!\n");
 
-   if(new_cnf)
-   {
-      cnf_size = FormulaSetCNF2(proofstate->f_axioms,
-                                proofstate->f_ax_archive,
-                                proofstate->axioms,
-                                proofstate->terms,
-                                proofstate->freshvars,
-                                proofstate->gc_terms,
-                                miniscope_limit);
-   }
-   else
-   {
-      cnf_size = FormulaSetCNF(proofstate->f_axioms,
-                               proofstate->f_ax_archive,
-                               proofstate->axioms,
-                               proofstate->terms,
-                               proofstate->freshvars,
-                               proofstate->gc_terms);
-   }
-
-   //printf("Alive (0)!\n");
+   VERBOUT("Clausification started.\n");
+   cnf_size = FormulaSetCNF2(proofstate->f_axioms,
+                             proofstate->f_ax_archive,
+                             proofstate->axioms,
+                             proofstate->terms,
+                             proofstate->freshvars,
+                             h_parms->miniscope_limit,
+                             h_parms->formula_def_limit,
+                             h_parms->lift_lambdas,
+                             h_parms->lambda_to_forall,
+                             h_parms->unroll_only_formulas,
+                             h_parms->fool_unroll);
+   VERBOUT("Clausification done.\n");
 
    if(cnf_size)
    {
       VERBOUT("CNFization done\n");
    }
-
    raw_clause_no = proofstate->axioms->members;
    watchlists = ProofStateLoadWatchlist(proofstate, 
                                         watchlist_filename, 
                                         watchlist_dirname,
                                         parse_format);
 
-   if(!no_preproc)
+   preproc_removed = ProofStateClausalPreproc(proofstate, h_parms);
+
+   if((strategy_scheduling && sched_idx != -1) || (auto_conf && !cnf_only))
    {
-      if(BuildProofObject)
+      if(!spec_limits)
       {
-         ClauseSetArchive(proofstate->ax_archive, proofstate->axioms);
-         if(proofstate->watchlist)
-         {
-            ClauseSetArchive(proofstate->ax_archive, proofstate->watchlist);
-         }
+         spec_limits = CreateDefaultSpecLimits();
       }
-      preproc_removed = ClauseSetPreprocess(proofstate->axioms,
-                                            proofstate->watchlist,
-                                            proofstate->archive,
-                                            proofstate->tmp_terms,
-                                            eqdef_incrlimit,
-                                            eqdef_maxclauses);
+      const int choice_max_depth = h_parms->inst_choice_max_depth;
+      SpecFeaturesCompute(&features, proofstate->axioms, proofstate->f_axioms,
+                          proofstate->f_ax_archive, proofstate->terms);
+      // order info can be affected by clausification
+      // (imagine new symbols being introduced)
+      features.order = raw_features.order;
+      features.goal_order = raw_features.conj_order;
+      features.num_of_definitions = raw_features.num_of_definitions;
+      features.perc_of_form_defs = raw_features.perc_of_form_defs;
+      SpecFeaturesAddEval(&features, spec_limits);
+      char* class = SpecTypeString(&features, DEFAULT_MASK);
+      fprintf(stdout, COMCHAR" Search class: %s\n", class);
+      if (strategy_scheduling)
+      {
+         set_limits(HardTimeLimit, SoftTimeLimit, h_parms->mem_limit);
+         ScheduleCell* search_sched = GetSearchSchedule(class);
+         InitializePlaceholderSearchSchedule(search_sched, preproc_schedule+sched_idx,
+                                             force_pre_schedule);
+         int status =
+            ExecuteScheduleMultiCore(search_sched,
+                                     h_parms, print_rusage,
+                                     preproc_schedule[sched_idx].time_absolute,
+                                     false, preproc_schedule[sched_idx].cores, false);
+         if (status == SCHEDULE_DONE)
+         {
+            double total_cpu = GetTotalCPUTimeIncludingChildren();
+            double total_limit = preproc_schedule[sched_idx].time_absolute;
+            double remaining_time = total_limit - total_cpu;
+            if(remaining_time > RETRY_DEFAULT_SCHEDULE_THRESHOLD)
+            {
+               ScheduleCell* filtered_default = GetFilteredDefaultSchedule(search_sched);
+#ifdef NDEBUG
+               FILE* out = stdout;
+#else
+               FILE* out = stderr;
+#endif
+               fprintf(out, COMCHAR" executing default schedule for %g seconds.\n", remaining_time);
+               status =
+                  ExecuteScheduleMultiCore(filtered_default, h_parms, print_rusage,
+                                          remaining_time, false,
+                                          preproc_schedule[sched_idx].cores, false);
+               if (status == SCHEDULE_DONE)
+               {
+                  exit(RESOURCE_OUT);
+               }
+            }
+            else
+            {
+               exit(RESOURCE_OUT);
+            }
+         }
+         GetHeuristicWithName(h_parms->heuristic_name, h_parms);
+         h_parms->inst_choice_max_depth = choice_max_depth;
+      }
+      else
+      {
+         assert(auto_conf);
+         // executing the first one from the schedule.
+         char* conf_name = GetSearchSchedule(class)->heu_name;
+         GetHeuristicWithName(conf_name, h_parms);
+         fprintf(stdout, COMCHAR" Configuration: %s\n", conf_name);
+         // STS: ASK PV About this!
+         h_parms->inst_choice_max_depth = choice_max_depth;
+      }
+      FREE(class);
+      CLStateFree(state);
+      state = process_options(argc, argv); // refilling the h_parms with user options
    }
-   //printf("Alive (0.5)!\n");
+   strategy_io(h_parms, hcb_definitions);
+
+   if(spec_limits)
+   {
+      SpecLimitsCellFree(spec_limits);
+   }
    proofcontrol = ProofControlAlloc();
    ProofControlInit(proofstate, proofcontrol, h_parms,
                     fvi_parms, wfcb_definitions, hcb_definitions);
+
+   // Unfold definitions and re-normalize
    PCLFullTerms = pcl_full_terms; /* Preprocessing always uses full
                                      terms, so we set the flag for
                                      the main proof search only now! */
@@ -504,20 +776,21 @@ int main(int argc, char* argv[])
                      proofstate->signature,
                      proofcontrol->heuristic_parms.rw_bw_index_type,
                      "NoIndex",
-                     "NoIndex");
+                     "NoIndex",
+                     proofcontrol->heuristic_parms.ext_rules_max_depth);
    //printf("Alive (1)!\n");
 
 
    ProofStateInit(proofstate, proofcontrol);
    //printf("Alive (2)!\n");
-   ProofStateInitWatchlist(proofstate, proofcontrol->ocb, watchlists);
 
    VERBOUT2("Prover state initialized\n");
    preproc_time = GetTotalCPUTime();
    if(print_rusage)
    {
-      fprintf(GlobalOut, "# Preprocessing time       : %.3f s\n", preproc_time);
+      fprintf(GlobalOut, COMCHAR" Preprocessing time       : %.3f s\n", preproc_time);
    }
+
    if(proofcontrol->heuristic_parms.presat_interreduction)
    {
       LiteralSelectionFun sel_strat =
@@ -527,7 +800,7 @@ int main(int argc, char* argv[])
       success = Saturate(proofstate, proofcontrol, LONG_MAX,
                          LONG_MAX, LONG_MAX, LONG_MAX, LONG_MAX,
                          LLONG_MAX, LONG_MAX);
-      fprintf(GlobalOut, "# Presaturation interreduction done\n");
+      fprintf(GlobalOut, COMCHAR" Presaturation interreduction done\n");
       proofcontrol->heuristic_parms.selection_strategy = sel_strat;
       if(!success)
       {
@@ -536,6 +809,16 @@ int main(int argc, char* argv[])
    }
    PERF_CTR_ENTRY(SatTimer);
 
+
+   if(SigHasUnimplementedInterpretedSymbols(proofstate->signature)||
+      (proofcontrol->heuristic_parms.selection_strategy ==  SelectNoGeneration) ||
+      (proofcontrol->heuristic_parms.order_params.lit_cmp == LCTFOEqMax)||
+      (!h_parms->enable_eq_factoring)||
+      (!h_parms->enable_neg_unit_paramod))
+   {
+      inf_sys_complete = false;
+   }
+
    if(!success)
    {
       success = Saturate(proofstate, proofcontrol, step_limit,
@@ -543,11 +826,6 @@ int main(int argc, char* argv[])
                          generated_limit, tb_insert_limit, answer_limit);
    }
    PERF_CTR_EXIT(SatTimer);
-
-   if(SigHasUnimplementedInterpretedSymbols(proofstate->signature))
-   {
-      inf_sys_complete = false;
-   }
 
    out_of_clauses = ClauseSetEmpty(proofstate->unprocessed);
    if(filter_sat)
@@ -569,45 +847,64 @@ int main(int argc, char* argv[])
       {
          DocClauseQuoteDefault(2, success, "proof");
       }
-      fprintf(GlobalOut, "\n# Proof found!\n");
+
+
+      fprintf(GlobalOut, "\n"COMCHAR" Proof found!\n");
+
+      if(print_full_deriv)
+      {
+         ClauseSetPushClauses(proofstate->extract_roots,
+                                 proofstate->processed_pos_rules);
+         ClauseSetPushClauses(proofstate->extract_roots,
+                                 proofstate->processed_pos_eqns);
+         ClauseSetPushClauses(proofstate->extract_roots,
+                                 proofstate->processed_neg_units);
+         ClauseSetPushClauses(proofstate->extract_roots,
+                                 proofstate->processed_non_units);
+         ClauseSetPushClauses(proofstate->extract_roots,
+                                 proofstate->unprocessed);
+      }
+      deriv = DerivationCompute(proofstate->extract_roots,
+                              proofstate->signature);
+
       if(!proofstate->status_reported)
       {
-         TSTPOUT(GlobalOut, neg_conjectures?"Theorem":"Unsatisfiable");
+         if(neg_conjectures)
+         {
+            TSTPOUT(GlobalOut, deriv->has_conjecture?"Theorem":"ContradictoryAxioms");
+         }
+         else
+         {
+            TSTPOUT(GlobalOut, "Unsatisfiable");
+         }
          proofstate->status_reported = true;
          retval = PROOF_FOUND;
       }
-      if(BuildProofObject)
+
+
+      if(PrintProofObject)
       {
-         if(print_full_deriv)
-         {
-            ClauseSetPushClauses(proofstate->extract_roots,
-                                 proofstate->processed_pos_rules);
-            ClauseSetPushClauses(proofstate->extract_roots,
-                                 proofstate->processed_pos_eqns);
-            ClauseSetPushClauses(proofstate->extract_roots,
-                                 proofstate->processed_neg_units);
-            ClauseSetPushClauses(proofstate->extract_roots,
-                                 proofstate->processed_non_units);
-            ClauseSetPushClauses(proofstate->extract_roots,
-                                 proofstate->unprocessed);
-         }
-         DerivationComputeAndPrint(GlobalOut,
-                                   "CNFRefutation",
-                                   proofstate->extract_roots,
-                                   proofstate->signature,
-                                   print_derivation,
-                                   OutputLevel||print_statistics);
+         DerivationPrintConditional(GlobalOut,
+                                    "CNFRefutation",
+                                    deriv,
+                                    proofstate->signature,
+                                    print_derivation,
+                                    proof_statistics);
          ProofStateAnalyseGC(proofstate);
-         ProofStateTrain(proofstate, proc_training_data&TSPrintPos,
-                         proc_training_data&TSPrintNeg);
+         if(proc_training_data)
+         {
+            ProofStateTrain(proofstate, proc_training_data&TSPrintPos,
+                        proc_training_data&TSPrintNeg);
+         }
       }
+      DerivationFree(deriv);
    }
    else if(proofstate->watchlist && ClauseSetEmpty(proofstate->watchlist))
    {
       ProofStatePropDocQuote(GlobalOut, OutputLevel,
                              CPSubsumesWatch, proofstate,
                              "final_subsumes_wl");
-      fprintf(GlobalOut, "\n# Watchlist is empty!\n");
+      fprintf(GlobalOut, "\n"COMCHAR" Watchlist is empty!\n");
       TSTPOUT(GlobalOut, "ResourceOut");
       retval = RESOURCE_OUT;
    }
@@ -624,7 +921,7 @@ int main(int argc, char* argv[])
 
       if(cnf_only)
       {
-         fprintf(GlobalOut, "\n# CNFization successful!\n");
+         fprintf(GlobalOut, "\n"COMCHAR" CNFization successful!\n");
          TSTPOUT(GlobalOut, "Unknown");
       }
       else if(out_of_clauses)
@@ -632,7 +929,7 @@ int main(int argc, char* argv[])
          if(!(inf_sys_complete || assume_inf_sys_complete))
          {
             fprintf(GlobalOut,
-                    "\n# Clause set closed under "
+                    "\n"COMCHAR" Clause set closed under "
                     "restricted calculus!\n");
             if(!SilentTimeOut)
             {
@@ -645,25 +942,31 @@ int main(int argc, char* argv[])
                  proofstate->has_interpreted_symbols)
          {
             fprintf(GlobalOut,
-                    "\n# Clause set saturated up to interpreted theories!\n");
+                    "\n"COMCHAR" Clause set saturated up to interpreted theories!\n");
             if(!SilentTimeOut)
             {
                TSTPOUT(GlobalOut, "GaveUp");
             }
             retval = INCOMPLETE_PROOFSTATE;
          }
-         else if(proofstate->state_is_complete && inf_sys_complete)
+         else if(problemType != PROBLEM_HO
+                 && proofstate->state_is_complete
+                 && inf_sys_complete)
          {
-            fprintf(GlobalOut, "\n# No proof found!\n");
+            fprintf(GlobalOut, "\n"COMCHAR" No proof found!\n");
             TSTPOUT(GlobalOut, neg_conjectures?"CounterSatisfiable":"Satisfiable");
             sat_status = "Saturation";
             retval = SATISFIABLE;
          }
          else
          {
-            fprintf(GlobalOut, "\n# Failure: Out of unprocessed clauses!\n");
+            fprintf(GlobalOut, "\n"COMCHAR" Failure: Out of unprocessed clauses!\n");
             if(!SilentTimeOut)
             {
+               //ClauseSetPrint(stderr, proofstate->processed_pos_rules, true);
+               //ClauseSetPrint(stderr, proofstate->processed_pos_eqns, true);
+               //ClauseSetPrint(stderr, proofstate->processed_neg_units, true);
+               //ClauseSetPrint(stderr, proofstate->processed_non_units, true);
                TSTPOUT(GlobalOut, "GaveUp");
             }
             retval = INCOMPLETE_PROOFSTATE;
@@ -671,14 +974,14 @@ int main(int argc, char* argv[])
       }
       else
       {
-         fprintf(GlobalOut, "\n# Failure: User resource limit exceeded!\n");
+         fprintf(GlobalOut, "\n"COMCHAR" Failure: User resource limit exceeded!\n");
          if(!SilentTimeOut)
          {
             TSTPOUT(GlobalOut, "ResourceOut");
          }
          retval = RESOURCE_OUT;
       }
-      if(BuildProofObject &&
+      if(PrintProofObject &&
          (((retval!=INCOMPLETE_PROOFSTATE)&&
            (retval!=RESOURCE_OUT))
           |force_deriv_output))
@@ -702,7 +1005,7 @@ int main(int argc, char* argv[])
                                    proofstate->extract_roots,
                                    proofstate->signature,
                                    print_derivation,
-                                   OutputLevel||print_statistics);
+                                   proof_statistics);
       }
 
    }
@@ -711,11 +1014,11 @@ int main(int argc, char* argv[])
    {
       if(proofstate->non_redundant_deleted)
       {
-         fprintf(GlobalOut, "\n# Saturated system is incomplete!\n");
+         fprintf(GlobalOut, "\n"COMCHAR" Saturated system is incomplete!\n");
       }
       if(success)
       {
-         fprintf(GlobalOut, "# Saturated system contains the empty clause:\n");
+         fprintf(GlobalOut, COMCHAR" Saturated system contains the empty clause:\n");
          ClausePrint(GlobalOut, success, true);
          fputc('\n',GlobalOut);
          fputc('\n',GlobalOut);
@@ -739,14 +1042,14 @@ int main(int argc, char* argv[])
 #ifndef FAST_EXIT
 #ifdef FULL_MEM_STATS
    fprintf(GlobalOut,
-           "# sizeof TermCell     : %ld\n"
-           "# sizeof EqnCell      : %ld\n"
-           "# sizeof ClauseCell   : %ld\n"
-           "# sizeof PTreeCell    : %ld\n"
-           "# sizeof PDTNodeCell  : %ld\n"
-           "# sizeof EvalCell     : %ld\n"
-           "# sizeof ClausePosCell: %ld\n"
-           "# sizeof PDArrayCell  : %ld\n",
+           COMCHAR" sizeof TermCell     : %ld\n"
+           COMCHAR" sizeof EqnCell      : %ld\n"
+           COMCHAR" sizeof ClauseCell   : %ld\n"
+           COMCHAR" sizeof PTreeCell    : %ld\n"
+           COMCHAR" sizeof PDTNodeCell  : %ld\n"
+           COMCHAR" sizeof EvalCell     : %ld\n"
+           COMCHAR" sizeof ClausePosCell: %ld\n"
+           COMCHAR" sizeof PDArrayCell  : %ld\n",
            sizeof(TermCell),
            sizeof(EqnCell),
            sizeof(ClauseCell),
@@ -755,7 +1058,7 @@ int main(int argc, char* argv[])
            sizeof(EvalCell),
            sizeof(ClausePosCell),
            sizeof(PDArrayCell));
-   fprintf(GlobalOut, "# Estimated memory usage: %ld\n",
+   fprintf(GlobalOut, COMCHAR"Estimated memory usage: %ld\n",
            ProofStateStorage(proofstate));
    MemFreeListPrint(GlobalOut);
 #endif
@@ -769,6 +1072,7 @@ cleanup1:
    PStackFree(wfcb_definitions);
    FVIndexParmsFree(fvi_parms);
    HeuristicParmsFree(h_parms);
+   PermaStringsFree();
 #ifdef FULL_MEM_STATS
    MemFreeListPrint(GlobalOut);
 #endif
@@ -858,7 +1162,7 @@ CLState_p process_options(int argc, char* argv[])
             print_help(stdout);
             exit(NO_ERROR);
       case OPT_VERSION:
-            fprintf(stdout, "E " VERSION " " E_NICKNAME "\n");
+            fprintf(stdout, "E %s %s (%s)\n", VERSION, E_NICKNAME, ECOMMITID);
             exit(NO_ERROR);
       case OPT_OUTPUT:
             outname = arg;
@@ -870,12 +1174,15 @@ CLState_p process_options(int argc, char* argv[])
             OutputLevel = CLStateGetIntArg(handle, arg);
             break;
       case OPT_PROOF_OBJECT:
-            BuildProofObject = MAX(CLStateGetIntArgCheckRange(handle, arg, 0, 3),
-                                   BuildProofObject);
-            print_derivation = POList;
+            PrintProofObject = MAX(CLStateGetIntArgCheckRange(handle, arg, 0, 3),
+                                   PrintProofObject);
+            print_derivation = MAX(print_derivation, POList);
+            break;
+      case OPT_PROOF_STATS:
+            proof_statistics = true;
             break;
       case OPT_PROOF_GRAPH:
-            BuildProofObject = MAX(1, BuildProofObject);
+            PrintProofObject = MAX(1, PrintProofObject);
             print_derivation = CLStateGetIntArg(handle, arg)+1;
             break;
       case OPT_FULL_DERIV:
@@ -883,14 +1190,14 @@ CLState_p process_options(int argc, char* argv[])
             break;
       case OPT_FORCE_DERIV:
             force_deriv_output = CLStateGetIntArgCheckRange(handle, arg, 0, 2);
-            BuildProofObject = MAX(1, BuildProofObject);
+            PrintProofObject = MAX(1, PrintProofObject);
             break;
       case OPT_RECORD_GIVEN_CLAUSES:
-            BuildProofObject = MAX(1, BuildProofObject);
+            PrintProofObject = MAX(1, PrintProofObject);
             ProofObjectRecordsGCSelection = true;
             break;
       case OPT_TRAINING:
-            BuildProofObject = MAX(1, BuildProofObject);
+            PrintProofObject = MAX(1, PrintProofObject);
             ProofObjectRecordsGCSelection = true;
             proc_training_data = CLStateGetIntArg(handle, arg);
             break;
@@ -908,6 +1215,7 @@ CLState_p process_options(int argc, char* argv[])
             break;
       case OPT_EXPENSIVE_DETAILS:
             TBPrintDetails = true;
+            print_statistics = true;
             break;
       case OPT_PRINT_SATURATED:
             outdesc = arg;
@@ -922,9 +1230,16 @@ CLState_p process_options(int argc, char* argv[])
             CheckOptionLetterString(filterdesc, "eigEIGaA", "--filter-saturated");
             filter_sat = true;
             break;
+      case OPT_SYNTAX_ONLY:
+            syntax_only = true;
+            break;
+      case OPT_PRINT_FORMULAS:
+            syntax_only = true;
+            print_formulas = true;
+            break;
       case OPT_PRUNE_ONLY:
             OutputLevel = 4;
-            prune_only   = true;
+            prune_only  = true;
             break;
       case OPT_CNF_ONLY:
             outdesc    = "teigEIG";
@@ -994,6 +1309,15 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_RUSAGE_INFO:
             print_rusage = true;
             break;
+      case OPT_SELECT_STRATEGY:
+            select_strategy = arg;
+            break;
+      case OPT_PRINT_STRATEGY:
+            print_strategy = arg;
+            break;
+      case OPT_PARSE_STRATEGY:
+            parse_strategy_filename = arg;
+            break;
       case OPT_STEP_LIMIT:
             step_limit = CLStateGetIntArg(handle, arg);
             break;
@@ -1056,50 +1380,93 @@ CLState_p process_options(int argc, char* argv[])
             EqnUseInfix = true;
             break;
       case OPT_AUTO:
-            h_parms->heuristic_name = "Auto";
-            h_parms->ordertype = AUTO;
-            sine = "Auto";
-            break;
-      case OPT_SATAUTO:
-            h_parms->heuristic_name = "Auto";
-            h_parms->ordertype = AUTO;
-            break;
-      case OPT_AUTODEV:
-            h_parms->heuristic_name = "AutoDev";
-            h_parms->ordertype = AUTODEV;
-            sine = "Auto";
-            break;
-      case OPT_SATAUTODEV:
-            h_parms->heuristic_name = "AutoDev";
-            h_parms->ordertype = AUTODEV;
+            if(!auto_conf)
+            {
+               h_parms->sine = "Auto";
+               auto_conf = true;
+            }
             break;
       case OPT_AUTO_SCHED:
-            strategy_scheduling = true;
-            sine = "Auto";
+            if(!strategy_scheduling)
+            {
+               if(strcmp(arg, "Auto")==0)
+               {
+                  num_cpus = -1;
+               }
+               else
+               {
+                  num_cpus = CLStateGetIntArg(handle, arg);
+               }
+               h_parms->sine = "Auto";
+               strategy_scheduling = true;
+            }
+            break;
+      case OPT_SERIALIZE_SCHEDULE:
+            serialize_schedule = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_FORCE_PREPROC_SCHED:
+            force_pre_schedule = CLStateGetBoolArg(handle, arg);
             break;
       case OPT_SATAUTO_SCHED:
-            strategy_scheduling = true;
+            if(!strategy_scheduling)
+            {
+               if(strcmp(arg, "Auto")==0)
+               {
+                  num_cpus = -1;
+               }
+               else
+               {
+                  num_cpus = CLStateGetIntArg(handle, arg);
+               }
+               strategy_scheduling = true;
+            }
             break;
       case OPT_NO_PREPROCESSING:
-            no_preproc = true;
+            h_parms->no_preproc = true;
             break;
       case OPT_EQ_UNFOLD_LIMIT:
-            eqdef_incrlimit = CLStateGetIntArg(handle, arg);
+            h_parms->eqdef_incrlimit = CLStateGetIntArg(handle, arg);
             break;
       case OPT_EQ_UNFOLD_MAXCLAUSES:
-            eqdef_maxclauses = CLStateGetIntArg(handle, arg);
+            h_parms->eqdef_maxclauses = CLStateGetIntArg(handle, arg);
             break;
       case OPT_NO_EQ_UNFOLD:
-            eqdef_incrlimit = INT_MIN;
+            h_parms->eqdef_incrlimit = LONG_MIN;
+            break;
+      case OPT_INTRO_GOAL_DEFS:
+            if(strcmp(arg, "None")==0)
+            {
+               h_parms->add_goal_defs_pos = false;
+               h_parms->add_goal_defs_neg = false;
+            }
+            else if(strcmp(arg, "All")==0)
+            {
+               h_parms->add_goal_defs_pos = true;
+               h_parms->add_goal_defs_neg = true;
+            }
+            else if(strcmp(arg, "Neg")==0)
+            {
+               h_parms->add_goal_defs_pos = false;
+               h_parms->add_goal_defs_neg = true;
+            }
+            else
+            {
+                Error("Option --goal-defs accepts only None, All, or Neg",
+                     USAGE_ERROR);
+            }
+            break;
+      case OPT_FINE_GOAL_DEFS:
+            h_parms->add_goal_defs_subterms = true;
             break;
       case OPT_SINE:
-            sine = arg;
+            //h_parms->sine = "Auto";
+            h_parms->sine = arg;
             break;
       case OPT_REL_PRUNE_LEVEL:
             relevance_prune_level = CLStateGetIntArg(handle, arg);
             break;
       case OPT_PRESAT_SIMPLIY:
-            h_parms->presat_interreduction = true;
+            h_parms->presat_interreduction = CLStateGetBoolArg(handle, arg);
             break;
       case OPT_AC_HANDLING:
             if(strcmp(arg, "None")==0)
@@ -1143,7 +1510,6 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_INHERIT_CONJ_PM_LIT:
             h_parms->inherit_conj_pm_lit = true;
             break;
-
       case OPT_LITERAL_SELECT:
             h_parms->selection_strategy = GetLitSelFun(arg);
             if(!h_parms->selection_strategy)
@@ -1157,10 +1523,7 @@ CLState_p process_options(int argc, char* argv[])
                Error(DStrView(err), USAGE_ERROR);
                DStrFree(err);
             }
-            if(h_parms->selection_strategy == SelectNoGeneration)
-            {
-               inf_sys_complete = false;
-            }
+            // Incomplete selection is noted later
             break;
       case OPT_POS_LITSEL_MIN:
             h_parms->pos_lit_sel_min = CLStateGetIntArg(handle, arg);
@@ -1189,11 +1552,11 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_HEURISTIC:
             h_parms->heuristic_name = arg;
             break;
-      case OPT_FILTER_LIMIT:
-            h_parms->filter_limit = CLStateGetIntArg(handle, arg);
+      case OPT_FILTER_ORPHANS_LIMIT:
+            h_parms->filter_orphans_limit = CLStateGetIntArg(handle, arg);
             break;
-      case OPT_FILTER_COPIES_LIMIT:
-            h_parms->filter_copies_limit = CLStateGetIntArg(handle, arg);
+      case OPT_FORWARD_CONTRACT_LIMIT:
+            h_parms->forward_contract_limit = CLStateGetIntArg(handle, arg);
             break;
       case OPT_DELETE_BAD_LIMIT:
             h_parms->delete_bad_limit = CLStateGetIntArg(handle, arg);
@@ -1223,10 +1586,16 @@ CLState_p process_options(int argc, char* argv[])
             h_parms->condensing_aggressive = true;
             break;
       case OPT_USE_SIM_PARAMOD:
-            h_parms->pm_type = ParamodAlwaysSim;
+            h_parms->pm_type = ParamodSim;
             break;
       case OPT_USE_ORIENTED_SIM_PARAMOD:
             h_parms->pm_type = ParamodOrientedSim;
+            break;
+      case OPT_USE_SUPERSIM_PARAMOD:
+            h_parms->pm_type = ParamodSuperSim;
+            break;
+      case OPT_USE_ORIENTED_SUPERSIM_PARAMOD:
+            h_parms->pm_type = ParamodOrientedSuperSim;
             break;
       case OPT_SPLIT_TYPES:
             h_parms->split_clauses = CLStateGetIntArg(handle, arg);
@@ -1240,95 +1609,57 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_SPLIT_REUSE_DEFS:
             h_parms->split_fresh_defs = false;
             break;
-      case OPT_REWEIGHT_LIMIT:
-            h_parms->reweight_limit = CLStateGetIntArg(handle, arg);
+      case OPT_DISEQ_DECOMPOSITION:
+            h_parms->diseq_decomposition = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_DISEQ_DECOMP_MAXARITY:
+            h_parms->diseq_decomp_maxarity = CLStateGetIntArg(handle, arg);
             break;
       case OPT_ORDERING:
-            if(strcmp(arg, "Auto")==0)
+            if(strcmp(arg, "LPO")==0)
             {
-               h_parms->ordertype = AUTO;
-            }
-            else if(strcmp(arg, "AutoCASC")==0)
-            {
-               h_parms->ordertype = AUTOCASC;
-            }
-            else if(strcmp(arg, "AutoDev")==0)
-            {
-               h_parms->ordertype = AUTODEV;
-            }
-            else if(strcmp(arg, "AutoSched0")==0)
-            {
-               h_parms->ordertype = AUTOSCHED0;
-            }
-            else if(strcmp(arg, "AutoSched1")==0)
-            {
-               h_parms->ordertype = AUTOSCHED1;
-            }
-            else if(strcmp(arg, "AutoSched2")==0)
-            {
-               h_parms->ordertype = AUTOSCHED2;
-            }
-            else if(strcmp(arg, "AutoSched3")==0)
-            {
-               h_parms->ordertype = AUTOSCHED3;
-            }
-            else if(strcmp(arg, "AutoSched4")==0)
-            {
-               h_parms->ordertype = AUTOSCHED4;
-            }
-            else if(strcmp(arg, "AutoSched5")==0)
-            {
-               h_parms->ordertype = AUTOSCHED5;
-            }
-            else if(strcmp(arg, "AutoSched6")==0)
-            {
-               h_parms->ordertype = AUTOSCHED6;
-            }
-            else if(strcmp(arg, "AutoSched7")==0)
-            {
-               h_parms->ordertype = AUTOSCHED7;
-            }
-            else if(strcmp(arg, "Optimize")==0)
-            {
-               h_parms->ordertype = OPTIMIZE_AX;
-            }
-            else if(strcmp(arg, "LPO")==0)
-            {
-               h_parms->ordertype = LPO;
+               h_parms->order_params.ordertype = LPO;
             }
             else if(strcmp(arg, "LPOCopy")==0)
             {
-               h_parms->ordertype = LPOCopy;
+               h_parms->order_params.ordertype = LPOCopy;
             }
             else if(strcmp(arg, "LPO4")==0)
             {
-               h_parms->ordertype = LPO4;
+               h_parms->order_params.ordertype = LPO4;
             }
             else if(strcmp(arg, "LPO4Copy")==0)
             {
-               h_parms->ordertype = LPO4Copy;
+               h_parms->order_params.ordertype = LPO4Copy;
             }
             else if(strcmp(arg, "KBO")==0)
             {
-               h_parms->ordertype = KBO;
+               h_parms->order_params.ordertype = KBO;
             }
             else if(strcmp(arg, "KBO6")==0)
             {
-               h_parms->ordertype = KBO6;
+               h_parms->order_params.ordertype = KBO6;
             }
+            /* else if(strcmp(arg, "Optimize")==0) */
+            /* { */
+            /*    h_parms->order_params.ordertype = OPTIMIZE_AX; */
+            /* } */
             else
             {
-               Error("Option -t (--term-ordering) requires Auto, "
-                     "AutoCASC, AutoDev, AutoSched0, AutoSched1, "
-                     "AutoSched2, AutoSched3, AutoSched4, AutoSched5,"
-                     "AutoSched6, AutoSched7, Optimize, "
+               Error("Option -t (--term-ordering) requires "
                      "LPO, LPO4, KBO or KBO6 as an argument",
                      USAGE_ERROR);
             }
             break;
+      case OPT_LAM_WEIGHT:
+            h_parms->order_params.lam_w = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_DB_WEIGHT:
+            h_parms->order_params.db_w = CLStateGetIntArg(handle, arg);
+            break;
       case OPT_TO_WEIGHTGEN:
-            h_parms->to_weight_gen = TOTranslateWeightGenMethod(arg);
-            if(!h_parms->to_weight_gen)
+            h_parms->order_params.to_weight_gen = TOTranslateWeightGenMethod(arg);
+            if(!h_parms->order_params.to_weight_gen)
             {
                DStr_p err = DStrAlloc();
                DStrAppendStr(err,
@@ -1341,11 +1672,11 @@ CLState_p process_options(int argc, char* argv[])
             }
             break;
       case OPT_TO_WEIGHTS:
-            h_parms->to_pre_weights = arg;
+            h_parms->order_params.to_pre_weights = arg;
             break;
       case OPT_TO_PRECGEN:
-            h_parms->to_prec_gen = TOTranslatePrecGenMethod(arg);
-            if(!h_parms->to_prec_gen)
+            h_parms->order_params.to_prec_gen = TOTranslatePrecGenMethod(arg);
+            if(!h_parms->order_params.to_prec_gen)
             {
                DStr_p err = DStrAlloc();
                DStrAppendStr(err,
@@ -1357,16 +1688,31 @@ CLState_p process_options(int argc, char* argv[])
                DStrFree(err);
             }
             break;
+      case OPT_TO_CONJONLY_PREC:
+            h_parms->order_params.conj_only_mod = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_TO_CONJAXIOM_PREC:
+            h_parms->order_params.conj_axiom_mod = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_TO_AXIOMONLY_PREC:
+            h_parms->order_params.axiom_only_mod = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_TO_SKOLEM_PREC:
+            h_parms->order_params.skolem_mod = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_TO_DEFPRED_PREC:
+            h_parms->order_params.defpred_mod = CLStateGetIntArg(handle, arg);
+            break;
       case OPT_TO_CONSTWEIGHT:
-            h_parms->to_const_weight = CLStateGetIntArg(handle, arg);
-            if(h_parms->to_const_weight<=0)
+            h_parms->order_params.to_const_weight = CLStateGetIntArg(handle, arg);
+            if(h_parms->order_params.to_const_weight<=0)
             {
                Error("Argument to option -c (--order-constant-weight) "
                      "has to be > 0", USAGE_ERROR);
             }
             break;
       case OPT_TO_PRECEDENCE:
-            h_parms->to_pre_prec = arg;
+            h_parms->order_params.to_pre_prec = arg;
             break;
       case OPT_TO_LPO_RECLIMIT:
             LPORecursionDepthLimit = CLStateGetIntArg(handle, arg);
@@ -1382,7 +1728,30 @@ CLState_p process_options(int argc, char* argv[])
                        "overflows and segmentation faults.");
             }
       case OPT_TO_RESTRICT_LIT_CMPS:
-            h_parms->no_lit_cmp = true;
+            h_parms->order_params.lit_cmp = LCNoCmp;
+            break;
+      case OPT_TO_LIT_CMP:
+            if(strcmp(arg, "None")==0)
+            {
+               h_parms->order_params.lit_cmp = LCNoCmp;
+            }
+            else if(strcmp(arg, "Normal")==0)
+            {
+               h_parms->order_params.lit_cmp = LCNormal;
+            }
+            else if(strcmp(arg, "TFOEqMax")==0)
+            {
+               h_parms->order_params.lit_cmp = LCTFOEqMax;
+            }
+            else if(strcmp(arg, "TFOEqMin")==0)
+            {
+               h_parms->order_params.lit_cmp = LCTFOEqMin;
+            }
+            else
+            {
+               Error("Wrong argument to --literal-comparison (valid: "
+                     "None, Normal, TFOEqMax, TFOEqMin).", USAGE_ERROR);
+            }
             break;
       case OPT_TPTP_SOS:
             h_parms->use_tptp_sos = true;
@@ -1413,8 +1782,14 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_FORWARD_DEMOD:
             h_parms->forward_demod = CLStateGetIntArgCheckRange(handle, arg, 0, 2);
             break;
+      case OPT_DEMOD_LAMBDA:
+            h_parms->lambda_demod = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_LIFT_LAMBDAS:
+            h_parms->lift_lambdas = CLStateGetBoolArg(handle, arg);
+            break;
       case OPT_STRONG_RHS_INSTANCE:
-            RewriteStrongRHSInst = true;
+            h_parms->order_params.rewrite_strong_rhs_inst = true;
             break;
       case OPT_STRONGSUBSUMPTION:
             StrongUnitForwardSubsumption = true;
@@ -1427,15 +1802,19 @@ CLState_p process_options(int argc, char* argv[])
             h_parms->sat_check_size_limit =
                CLStateGetIntArgCheckRange(handle, arg, 1, LONG_MAX);
             break;
+      case OPT_SAT_TTINSERT_INTERVAL:
+            h_parms->sat_check_ttinsert_limit =
+               CLStateGetIntArgCheckRange(handle, arg, 1, LONG_MAX);
+            break;
       case OPT_SATCHECK:
             tmp = StringIndex(arg, GroundingStratNames);
-            if(tmp <= 0)
+            if(tmp < 0)
             {
                DStr_p err = DStrAlloc();
                DStrAppendStr(err,
                              "Wrong argument to option --sat-check. Possible "
                              "values: ");
-               DStrAppendStrArray(err, GroundingStratNames+1, ", ");
+               DStrAppendStrArray(err, GroundingStratNames, ", ");
                Error(DStrView(err), USAGE_ERROR);
                DStrFree(err);
             }
@@ -1446,6 +1825,10 @@ CLState_p process_options(int argc, char* argv[])
             break;
       case OPT_SAT_NORMALIZE:
             h_parms->sat_check_normalize = true;
+            break;
+      case OPT_SAT_DEC_LIMIT:
+            h_parms->sat_check_decision_limit =
+               CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
             break;
       case OPT_STATIC_WATCHLIST:
             h_parms->watchlist_is_static = true;
@@ -1466,6 +1849,9 @@ CLState_p process_options(int argc, char* argv[])
             break;
       case OPT_WATCHLIST_NO_SIMPLIFY:
             h_parms->watchlist_simplify = false;
+            break;
+      case OPT_FW_SUMBSUMPTION_AGGRESSIVE:
+            h_parms->forward_subsumption_aggressive = true;
             break;
       case OPT_NO_INDEXED_SUBSUMPTION:
             fvi_parms->cspec.features = FVINoFeatures;
@@ -1580,6 +1966,7 @@ CLState_p process_options(int argc, char* argv[])
             PStackPushP(wfcb_definitions, arg);
             break;
       case OPT_DEFINE_HEURISTIC:
+            /* Note that we postprocess this at the end */
             PStackPushP(hcb_definitions, arg);
             break;
       case OPT_FREE_NUMBERS:
@@ -1588,43 +1975,250 @@ CLState_p process_options(int argc, char* argv[])
       case OPT_FREE_OBJECTS:
             free_symb_prop = free_symb_prop|FPIsObject;
             break;
-      case OPT_DEF_CNF_OLD:
-            new_cnf = false;
-            /* Intentional fall-through */
       case OPT_DEF_CNF:
-            FormulaDefLimit = CLStateGetIntArgCheckRange(handle, arg, 0, LONG_MAX);
+            h_parms->formula_def_limit =
+               CLStateGetIntArgCheckRange(handle, arg, 0, LONG_MAX);
+            break;
+      case OPT_FOOL_UNROLL:
+            h_parms->fool_unroll = CLStateGetBoolArg(handle, arg);
             break;
       case OPT_MINISCOPE_LIMIT:
-            miniscope_limit =  CLStateGetIntArgCheckRange(handle, arg, 0, LONG_MAX);
+            h_parms->miniscope_limit =
+               CLStateGetIntArgCheckRange(handle, arg, 0, LONG_MAX);
             break;
       case OPT_PRINT_TYPES:
             TermPrintTypes = true;
+            break;
+      case OPT_APP_ENCODE:
+            app_encode = true;
+            break;
+      case OPT_ARG_CONG:
+            if(!strcmp(arg, "all"))
+            {
+               h_parms->arg_cong = AllLits;
+            } else if (!strcmp(arg, "max"))
+            {
+               h_parms->arg_cong = MaxLits;
+            } else if (!strcmp(arg, "off"))
+            {
+               h_parms->arg_cong = NoLits;
+            } else
+            {
+               Error("neg-ext excepts either all, max or off", 0);
+            }
+            break;
+      case OPT_NEG_EXT:
+            if(!strcmp(arg, "all"))
+            {
+               h_parms->neg_ext = AllLits;
+            }
+            else if (!strcmp(arg, "max"))
+            {
+               h_parms->neg_ext = MaxLits;
+            }
+            else if (!strcmp(arg, "off"))
+            {
+               h_parms->neg_ext = NoLits;
+            }
+            else
+            {
+               Error("neg-ext excepts either all or max", 0);
+            }
+            break;
+      case OPT_POS_EXT:
+            if(!strcmp(arg, "all"))
+            {
+               h_parms->pos_ext = AllLits;
+            }
+            else if (!strcmp(arg, "max"))
+            {
+               h_parms->pos_ext = MaxLits;
+            }
+            else if (!strcmp(arg, "off"))
+            {
+               h_parms->pos_ext = NoLits;
+            }
+            else
+            {
+               Error("pos-ext excepts either all or max", 0);
+            }
+            break;
+      case OPT_FUNC_PROJ_IMIT:
+            h_parms->func_proj_limit = CLStateGetIntArgCheckRange(handle, arg, 0, 63);
+            break;
+      case OPT_IMIT_LIMIT:
+            h_parms->imit_limit = CLStateGetIntArgCheckRange(handle, arg, 0, 63);
+            break;
+      case OPT_IDENT_LIMIT:
+            h_parms->ident_limit = CLStateGetIntArgCheckRange(handle, arg, 0, 63);
+            break;
+      case OPT_ELIM_LIMIT:
+            h_parms->elim_limit = CLStateGetIntArgCheckRange(handle, arg, 0, 63);
+            break;
+      case OPT_MAX_UNIFIERS:
+            h_parms->max_unifiers = CLStateGetIntArgCheckRange(handle, arg, 0, 1024);
+            break;
+      case OPT_MAX_UNIF_STEPS:
+            h_parms->max_unif_steps = CLStateGetIntArgCheckRange(handle, arg, 0, 100000);
+            break;
+      case OPT_UNIF_MODE:
+            unif_mode = STR2UM(arg);
+            if(unif_mode==-1)
+            {
+               Error("values of unif mode are eiter single or multi", 0);
+            }
+            h_parms->unif_mode = unif_mode;
+            break;
+      case OPT_PATTERN_ORACLE:
+            h_parms->pattern_oracle = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_FIXPOINT_ORACLE:
+            h_parms->fixpoint_oracle = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_EXT_SUP:
+            h_parms->ext_rules_max_depth =
+               CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_INVERSE_RECOGNITION:
+            h_parms->inverse_recognition = true;
+            break;
+      case OPT_REPLACE_INJ_DEFS:
+            h_parms->replace_inj_defs = true;
+            break;
+      case OPT_BCE:
+            h_parms->bce = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_BCE_MAX_OCCS:
+            h_parms->bce_max_occs = CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_PRED_ELIM:
+            h_parms->pred_elim = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_PRED_ELIM_GATES:
+            h_parms->pred_elim_gates = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_PRED_ELIM_MAX_OCCS:
+            h_parms->pred_elim_max_occs = CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_PRED_ELIM_TOLERANCE:
+            h_parms->pred_elim_tolerance = CLStateGetIntArgCheckRange(handle, arg, 0, INT_MAX);
+            break;
+      case OPT_PRED_ELIM_FORCE_MU_DECREASE:
+            h_parms->pred_elim_force_mu_decrease = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_PRED_ELIM_IGNORE_CONJ_SYMS:
+            h_parms->pred_elim_ignore_conj_syms = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_LAMBDA_TO_FORALL:
+            h_parms->lambda_to_forall = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_ELIM_LEIBNIZ:
+            h_parms->elim_leibniz_max_depth = CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_UNROLL_FORMULAS_ONLY:
+            h_parms->unroll_only_formulas = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_PRIM_ENUM_MAX_DEPTH:
+            h_parms->prim_enum_max_depth = CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_PRUNE_ARGS:
+            h_parms->prune_args = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_CHOICE_INST:
+            h_parms->inst_choice_max_depth = CLStateGetIntArgCheckRange(handle, arg, -1, INT_MAX);
+            break;
+      case OPT_LOCAL_RW:
+            h_parms->local_rw = CLStateGetBoolArg(handle, arg);
+            break;
+      case OPT_PRIM_ENUM_KIND:
+            if(strcmp(arg, "neg")==0)
+            {
+               h_parms->prim_enum_mode = NegMode;
+            }
+            else if(strcmp(arg, "and")==0)
+            {
+               h_parms->prim_enum_mode = AndMode;
+            }
+            else if(strcmp(arg, "or")==0)
+            {
+               h_parms->prim_enum_mode = OrMode;
+            }
+            else if(strcmp(arg, "eq")==0)
+            {
+               h_parms->prim_enum_mode = EqMode;
+            }
+            else if(strcmp(arg, "pragmatic")==0)
+            {
+               h_parms->prim_enum_mode = PragmaticMode;
+            }
+            else if(strcmp(arg, "full")==0)
+            {
+               h_parms->prim_enum_mode = FullMode;
+            }
+            else if(strcmp(arg, "logsym")==0)
+            {
+               h_parms->prim_enum_mode = LogSymbolMode;
+            }
+            else
+            {
+               Error("Option --prim-enum-mode excepts neg, and, or, eq, pragmatic, full, or logsym",
+                     USAGE_ERROR);
+            }
+            break;
+      case OPT_ETA_NORMALIZE:
+            if(strcmp(arg, "reduce")==0)
+            {
+               SetEtaNormalizer(LambdaEtaReduceDB);
+            }
+            else if(strcmp(arg, "expand")==0)
+            {
+               SetEtaNormalizer(LambdaEtaExpandDB);
+            }
+            else
+            {
+               Error("Option --eta-normalize requires 'reduce' or 'expand' as an argument",
+                     USAGE_ERROR);
+            }
+            break;
+      case OPT_HO_ORDER_KIND:
+            if(strcmp(arg, "lfho")==0)
+            {
+               h_parms->order_params.ho_order_kind = LFHO_ORDER;
+            }
+            else if(strcmp(arg, "lambda")==0)
+            {
+               h_parms->order_params.ho_order_kind = LAMBDA_ORDER;
+            }
+            else
+            {
+               Error("Option --ho-order-kind requires 'lfho' or 'lambda' as an argument",
+                     USAGE_ERROR);
+            }
+            break;
+      case OPT_CNF_TIMEOUT_PORTION:
+            clausification_time_part =
+               CLStateGetIntArgCheckRange(handle, arg, 1, 99) / (double) 100;
+      case OPT_PREINSTANTIATE_INDUCTION:
+            h_parms->preinstantiate_induction = CLStateGetBoolArg(handle, arg);
             break;
       default:
             assert(false && "Unknown option");
             break;
       }
    }
-   if((HardTimeLimit!=RLIM_INFINITY)||(SoftTimeLimit!=RLIM_INFINITY))
+   if(num_cpus == -1)
    {
-      if(SoftTimeLimit!=RLIM_INFINITY)
-      {
-         SetSoftRlimitErr(RLIMIT_CPU, SoftTimeLimit, "RLIMIT_CPU (E-Soft)");
-         TimeLimitIsSoft = true;
-      }
-      else
-      {
-         SetSoftRlimitErr(RLIMIT_CPU, HardTimeLimit, "RLIMIT_CPU (E-Hard)");
-         TimeLimitIsSoft = false;
-      }
-
-      if(SetSoftRlimit(RLIMIT_CORE, 0)!=RLimSuccess)
-      {
-         perror("eprover");
-         Warning("Cannot prevent core dumps!");
-      }
+      num_cpus = GetCoreNumber();
    }
-   SetMemoryLimit(h_parms->mem_limit);
+   if(!PStackEmpty(hcb_definitions))
+   {
+      h_parms->heuristic_def = PStackTopP(hcb_definitions);
+   }
+
+   if(!strategy_scheduling)
+   {
+      set_limits(HardTimeLimit, SoftTimeLimit, h_parms->mem_limit);
+   }
 
    return state;
 }
@@ -1636,7 +2230,9 @@ E " VERSION " \"" E_NICKNAME "\"\n\
 \n\
 Usage: " NAME " [options] [files]\n\
 \n\
-Read a set of first-order clauses and formulae and try to refute it.\n\
+Read a set of first-order (or, in the -ho-version, higher-order)\n\
+clauses and formulae and try to prove the conjecture (if given)\n\
+or show the set unsatisfiable.\n\
 \n");
    PrintOptions(stdout, opts, "Options:\n\n");
    fprintf(out, "\n\n" E_FOOTER);

@@ -42,6 +42,15 @@ Changes
 #define TFORMULA_GC_LIMIT 1.5
 
 bool WFormulaConjectureNegate(WFormula_p wform);
+#define WFormulaTSTPPrintDeriv(out, form) \
+   WFormulaTSTPPrint((out),(form), true, false);        \
+   fprintf((out), ", ");                                                \
+   DerivationStackTSTPPrint((out), (form)->terms->sig, (form)->derivation); \
+   fprintf(out, ").");
+
+
+int  FormulaCountNonTopLevelLambdas(Sig_p sig, TFormula_p form);
+bool FormulaHasAppVarLit(Sig_p sig, TFormula_p form);
 
 TFormula_p TFormulaAnnotateQuestion(TB_p terms,
                                     TFormula_p form,
@@ -59,20 +68,23 @@ long FormulaSetPreprocConjectures(FormulaSet_p set,
 
 bool WFormulaSimplify(WFormula_p form, TB_p terms);
 
-long WFormulaCNF(WFormula_p form, ClauseSet_p set,
-                 TB_p terms, VarBank_p fresh_vars);
+/* long WFormulaCNF(WFormula_p form, ClauseSet_p set, */
+/*                  TB_p terms, VarBank_p fresh_vars); */
 long WFormulaCNF2(WFormula_p form, ClauseSet_p set,
                   TB_p terms, VarBank_p fresh_vars,
-                  long miniscope_limit);
-long FormulaSetSimplify(FormulaSet_p set, TB_p terms);
+                  long miniscope_limit,
+                  bool fool_unroll);
+long FormulaSetSimplify(FormulaSet_p set, TB_p terms, bool gc);
 
-long FormulaSetCNF(FormulaSet_p set, FormulaSet_p archive,
-                   ClauseSet_p clauseset, TB_p terms,
-                   VarBank_p fresh_vars, GCAdmin_p gc);
+/* long FormulaSetCNF(FormulaSet_p set, FormulaSet_p archive, */
+/*                    ClauseSet_p clauseset, TB_p terms, */
+/*                    VarBank_p fresh_vars,long def_limit); */
 long FormulaSetCNF2(FormulaSet_p set, FormulaSet_p archive,
                     ClauseSet_p clauseset, TB_p terms,
-                    VarBank_p fresh_vars, GCAdmin_p gc,
-                    long miniscope_limit);
+                    VarBank_p fresh_vars,
+                    long miniscope_limit, long def_limit,
+                    bool lift_lambdas, bool lambda_to_forall, bool unfold_only_form,
+                    bool unroll_fool);
 long FormulaAndClauseSetParse(Scanner_p in, FormulaSet_p fset,
                               ClauseSet_p wlset, TB_p terms,
                               StrTree_p *name_selector,
@@ -84,14 +96,25 @@ long TFormulaToCNF(WFormula_p form, FormulaProperties type, ClauseSet_p set,
 
 void TFormulaSetDelTermpProp(FormulaSet_p set, TermProperties prop);
 void TFormulaSetFindDefs(FormulaSet_p set, TB_p terms, NumXTree_p *defs,
-                         PStack_p renamed_forms);
+                         PStack_p renamed_forms, long limit);
 long TFormulaApplyDefs(WFormula_p form, TB_p terms, NumXTree_p *defs);
 long TFormulaSetIntroduceDefs(FormulaSet_p set,
                               FormulaSet_p archive,
-                              TB_p terms);
+                              TB_p terms, long limit);
 
 void FormulaSetArchive(FormulaSet_p set, FormulaSet_p archive);
 void FormulaSetDocInital(FILE* out, long level, FormulaSet_p set);
+
+long TFormulaSetLiftItes(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+long TFormulaSetLiftLets(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+bool WFormulaReplaceEqnWithEquiv(WFormula_p form, TB_p terms);
+long WFormulaSetUnrollFOOL(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+long TFormulaSetLambdaNormalize(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+long TFormulaSetNamedToDBLambdas(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+long TFormulaSetUnfoldDefSymbols(FormulaSet_p set, FormulaSet_p archive, TB_p terms, bool only_forms);
+bool TFormulaUnrollFOOL(WFormula_p form, TB_p terms);
+long TFormulaSetLiftLambdas(FormulaSet_p set, FormulaSet_p archive, TB_p terms);
+void ClauseSetLiftLambdas(ClauseSet_p set, FormulaSet_p archive, TB_p terms, VarBank_p fresh_vars, bool unroll_fool);
 
 
 #endif

@@ -55,7 +55,6 @@ typedef struct wformula_cell
 
 extern long FormulaIdentCounter;
 extern bool FormulaTermEncoding;
-extern long FormulaDefLimit;
 
 #define FormulaSetProp(form, prop) SetProp((form), (prop))
 #define FormulaDelProp(form, prop) DelProp((form), (prop))
@@ -85,6 +84,8 @@ extern long FormulaDefLimit;
 WFormula_p DefaultWFormulaAlloc(void);
 WFormula_p WTFormulaAlloc(TB_p terms, TFormula_p formula);
 void       WFormulaFree(WFormula_p form);
+#define    WFormulaIsUntyped(form) TFormulaIsUntyped((form)->tformula)
+
 WFormula_p WFormulaFlatCopy(WFormula_p form);
 
 void       WFormulaGCMarkCells(WFormula_p form);
@@ -96,8 +97,11 @@ WFormula_p WFormulaTPTPParse(Scanner_p in, TB_p terms);
 void       WFormulaTPTPPrint(FILE* out, WFormula_p form, bool fullterms);
 
 WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms);
-void       WFormulaTSTPPrint(FILE* out, WFormula_p form, bool fullterms,
-              bool complete);
+#define  WFormulaTSTPPrint(out, form, fullterms, complete)\
+   WFormulaTSTPPrintFlex((out), (form), (fullterms), (complete), true)
+void       WFormulaTSTPPrintFlex(FILE* out, WFormula_p form, bool fullterms,
+                                 bool complete, bool as_formula);
+
 WFormula_p WFormulaParse(Scanner_p in, TB_p terms);
 WFormula_p WFormClauseParse(Scanner_p in, TB_p terms);
 Clause_p   WFormClauseToClause(WFormula_p form);
@@ -106,9 +110,12 @@ void       WFormulaPrint(FILE* out, WFormula_p form, bool fullterms);
 
 long       WFormulaReturnFCodes(WFormula_p form, PStack_p f_codes);
 long       WFormulaSymbolDiversity(WFormula_p form);
+FunCode    WFormulaGetLambdaDefinedSym(WFormula_p form);
 
 
 WFormula_p WFormulaOfClause(Clause_p clause, TB_p terms);
+
+void WFormulaAppEncode(FILE* out, WFormula_p handle);
 
 #endif
 

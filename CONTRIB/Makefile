@@ -14,26 +14,29 @@
 
 include ../Makefile.vars
 
-# Project specific variables
-
 PICOSAT = picosat-965
 
 all: picosat
 
 # Remove all automatically generated files
 
-clean: $(PICOSAT)/Makefile
+clean: $(PICOSAT)/makefile
 	cd $(PICOSAT); $(MAKE) clean
+	@rm  -f *.a
+
 
 # Services (provided by the master Makefile)
 
 include ../Makefile.services
 
 config:
-	cd $(PICOSAT); ./configure.sh
+	cd $(PICOSAT); ./configure.sh -t
 
-$(PICOSAT)/makefile:
+$(PICOSAT)/makefile: $(PICOSAT)/makefile.in
 	make config
 
 picosat: $(PICOSAT)/makefile
 	cd $(PICOSAT); $(MAKE); $(MAKE)
+	@if [ ! -h CONTRIB.a ]; then\
+	   $(LN) $(PICOSAT)/libpicosat.a CONTRIB.a;\
+	fi;

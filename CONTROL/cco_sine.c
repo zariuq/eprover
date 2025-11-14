@@ -59,9 +59,35 @@ static AxFilter_p sine_get_filter(char* fname, AxFilterSet_p *filters)
    AxFilter_p    filter;
    Scanner_p     in;
 
-   in = CreateScanner(StreamTypeOptionString, fname, true, NULL);
+   in = CreateScanner(StreamTypeOptionString, fname, true, NULL, true);
    CheckInpTok(in, Name);
-   if(TestTok(LookToken(in,1), NoToken))
+   *filters = AxFilterSetCreateInternal(AxFilterDefaultSet);
+   filter = AxFilterSetFindFilter(*filters, fname);
+   if(!filter)
+   {
+      DStr_p fstring = DStrAlloc();
+
+      AxFilterSetAddNames(fstring, *filters);
+      Error("Unknown SinE-filter '%s' selected (valid choices: %s)",
+            USAGE_ERROR,
+            fname,
+            DStrView(fstring));
+      DStrFree(fstring);
+   }
+   DestroyScanner(in);
+   return filter;
+}
+
+#ifdef NEVER_DEFINED
+
+static AxFilter_p sine_get_filter(char* fname, AxFilterSet_p *filters)
+{
+   AxFilter_p    filter;
+   Scanner_p     in;
+
+   in = CreateScanner(StreamTypeOptionString, fname, true, NULL, true);
+   CheckInpTok(in, Name);
+   if(!TestInpId(in, "LambdaDef") && TestTok(LookToken(in,1), NoToken))
    {
       *filters = AxFilterSetCreateInternal(AxFilterDefaultSet);
       filter = AxFilterSetFindFilter(*filters, fname);
@@ -87,6 +113,7 @@ static AxFilter_p sine_get_filter(char* fname, AxFilterSet_p *filters)
    return filter;
 }
 
+#endif
 
 /*-----------------------------------------------------------------------
 //
@@ -145,43 +172,43 @@ static AxFilter_p sine_get_filter(char* fname, AxFilterSet_p *filters)
 /* Raw association */
 char* raw_class[] =
 {
-   "LMSSMLL",  /*      0 protokoll_X----_auto_300 */
-   "MMSSMSL",  /*      3 protokoll_X----_auto_300 */
-   "LMLSMSL",  /*     20 protokoll_X----_auto_sine16 */
-   "MMSSMSM",  /*     18 protokoll_X----_auto_300 */
-   "MSSMLSM",  /*      0 protokoll_X----_auto_300 */
-   "LMLSLLL",  /*      1 protokoll_X----_auto_sine31 */
-   "MMSMMSM",  /*     13 protokoll_X----_auto_300 */
-   "LMMSMLL",  /*     24 protokoll_X----_auto_sine03 */
-   "LLLLMLL",  /*     76 protokoll_X----_auto_sine11 */
-   "MSLMMSL",  /*     47 protokoll_X----_auto_300 */
-   "MSLSMSL",  /*    209 protokoll_X----_auto_sine11 */
-   "SSSSLSM",  /*    205 protokoll_X----_auto_300 */
-   "SSSSLSL",  /*     23 protokoll_X----_auto_300 */
-   "SSSSMSL",  /*    216 protokoll_X----_auto_300 */
-   "SSSSMSM",  /*   2302 protokoll_X----_auto_300 */
-   "SSSSMSS",  /*   6294 protokoll_X----_auto_300 */
-   "SMSSMSM",  /*      4 protokoll_X----_auto_sine16 */
-   "LSMSMSL",  /*     23 protokoll_X----_auto_sine18 */
-   "SSSSLSS",  /*    154 protokoll_X----_auto_NIX */
-   "LLLSMSL",  /*      3 protokoll_X----_auto_sine17 */
-   "MSSSMML",  /*      6 protokoll_X----_auto_sine13 */
-   "MSSSMSS",  /*     12 protokoll_X----_auto_sine17 */
-   "LMLMMLL",  /*      7 protokoll_X----_auto_sine12 */
-   "LMLMLLL",  /*     23 protokoll_X----_auto_sine13 */
-   "LSLSMSL",  /*     19 protokoll_X----_auto_sine11 */
-   "MMSSMLL",  /*      2 protokoll_X----_auto_sine31 */
-   "MSSSMSL",  /*     14 protokoll_X----_auto_sine17 */
-   "MSSSMSM",  /*    348 protokoll_X----_auto_300 */
-   "LSSSMSM",  /*      4 protokoll_X----_auto_300 */
-   "MSMSMSL",  /*     22 protokoll_X----_auto_300 */
-   "LMLLMSL",  /*     42 protokoll_X----_auto_300 */
-   "MSSSLSM",  /*     26 protokoll_X----_auto_300 */
-   "SSSSMLL",  /*      1 protokoll_X----_auto_300 */
-   "LLLMLLL",  /*     10 protokoll_X----_auto_sine31 */
-   "LMMMMLL",  /*      6 protokoll_X----_auto_sine16 */
-   "MSSSMLL",  /*     24 protokoll_X----_auto_sine12 */
-   "MMMSMLL",  /*      2 protokoll_X----_auto_sine12 */
+   "-LMSSMLL",  /*      0 protokoll_X----_auto_300 */
+   "-MMSSMSL",  /*      3 protokoll_X----_auto_300 */
+   "-LMLSMSL",  /*     20 protokoll_X----_auto_sine16 */
+   "-MMSSMSM",  /*     18 protokoll_X----_auto_300 */
+   "-MSSMLSM",  /*      0 protokoll_X----_auto_300 */
+   "-LMLSLLL",  /*      1 protokoll_X----_auto_sine31 */
+   "-MMSMMSM",  /*     13 protokoll_X----_auto_300 */
+   "-LMMSMLL",  /*     24 protokoll_X----_auto_sine03 */
+   "-LLLLMLL",  /*     76 protokoll_X----_auto_sine11 */
+   "-MSLMMSL",  /*     47 protokoll_X----_auto_300 */
+   "-MSLSMSL",  /*    209 protokoll_X----_auto_sine11 */
+   "-SSSSLSM",  /*    205 protokoll_X----_auto_300 */
+   "-SSSSLSL",  /*     23 protokoll_X----_auto_300 */
+   "-SSSSMSL",  /*    216 protokoll_X----_auto_300 */
+   "-SSSSMSM",  /*   2302 protokoll_X----_auto_300 */
+   "-SSSSMSS",  /*   6294 protokoll_X----_auto_300 */
+   "-SMSSMSM",  /*      4 protokoll_X----_auto_sine16 */
+   "-LSMSMSL",  /*     23 protokoll_X----_auto_sine18 */
+   "-SSSSLSS",  /*    154 protokoll_X----_auto_NIX */
+   "-LLLSMSL",  /*      3 protokoll_X----_auto_sine17 */
+   "-MSSSMML",  /*      6 protokoll_X----_auto_sine13 */
+   "-MSSSMSS",  /*     12 protokoll_X----_auto_sine17 */
+   "-LMLMMLL",  /*      7 protokoll_X----_auto_sine12 */
+   "-LMLMLLL",  /*     23 protokoll_X----_auto_sine13 */
+   "-LSLSMSL",  /*     19 protokoll_X----_auto_sine11 */
+   "-MMSSMLL",  /*      2 protokoll_X----_auto_sine31 */
+   "-MSSSMSL",  /*     14 protokoll_X----_auto_sine17 */
+   "-MSSSMSM",  /*    348 protokoll_X----_auto_300 */
+   "-LSSSMSM",  /*      4 protokoll_X----_auto_300 */
+   "-MSMSMSL",  /*     22 protokoll_X----_auto_300 */
+   "-LMLLMSL",  /*     42 protokoll_X----_auto_300 */
+   "-MSSSLSM",  /*     26 protokoll_X----_auto_300 */
+   "-SSSSMLL",  /*      1 protokoll_X----_auto_300 */
+   "-LLLMLLL",  /*     10 protokoll_X----_auto_sine31 */
+   "-LMMMMLL",  /*      6 protokoll_X----_auto_sine16 */
+   "-MSSSMLL",  /*     24 protokoll_X----_auto_sine12 */
+   "-MMMSMLL",  /*      2 protokoll_X----_auto_sine12 */
    NULL
 };
 char* raw_sine[] =
@@ -264,8 +291,10 @@ static char* find_auto_sine(ProofState_p state)
    limits.fun_large_limit        = 400;
 
 
+   const char* SINE_MASK = "-aaaaaaa";
+   const int SINE_CLASS_LEN = strlen(SINE_MASK);
    RawSpecFeaturesCompute(&features, state);
-   RawSpecFeaturesClassify(&features, &limits, "aaaaaaa");
+   RawSpecFeaturesClassify(&features, &limits, (char*)SINE_MASK);
 
    /* Hard-coded exception - no conjecture & no hypotheses == no
       useful SInE! */
@@ -276,7 +305,7 @@ static char* find_auto_sine(ProofState_p state)
 
    for(i=0; raw_class[i]; i++)
    {
-      if(strcmp(raw_class[i], features.class)==0)
+      if(strncmp(raw_class[i], features.class, SINE_CLASS_LEN)==0)
       {
          return raw_sine[i];
       }
@@ -308,12 +337,13 @@ StructFOFSpec_p StructFOFSpecCreate(TB_p terms)
 {
    StructFOFSpec_p handle = StructFOFSpecCellAlloc();
 
-   handle->sig             = terms->sig;
+   //handle->sig             = terms->sig;
    handle->terms           = terms;
+   //handle->gc_terms        = NULL;
    handle->clause_sets     = PStackAlloc();
    handle->formula_sets    = PStackAlloc();
    handle->parsed_includes = NULL;
-   handle->f_distrib       = GenDistribAlloc(handle->sig);
+   handle->f_distrib       = GenDistribAlloc(handle->terms->sig);
    handle->shared_ax_sp    = 0;
 
    return handle;
@@ -337,9 +367,10 @@ StructFOFSpec_p StructFOFSpecAlloc(void)
 {
    Sig_p sig;
    TB_p  terms;
-   SortTable_p sort_table;
+   TypeBank_p sort_table;
+   StructFOFSpec_p res;
 
-   sort_table = DefaultSortTableAlloc();
+   sort_table = TypeBankAlloc();
    sig =   SigAlloc(sort_table);
    SigInsertInternalCodes(sig);
    /* We assume free numers for LTB to avoid problems with the
@@ -347,11 +378,53 @@ StructFOFSpec_p StructFOFSpecAlloc(void)
    sig->distinct_props = sig->distinct_props&~
       (FPIsInteger|FPIsRational|FPIsFloat);
 
-   terms = TBAlloc(sig);
-   return StructFOFSpecCreate(terms);
+   terms         = TBAlloc(sig);
+   res           = StructFOFSpecCreate(terms);
+   // res->gc_terms = GCAdminAlloc(terms);
+   return res;
 }
 
 
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: StructFOFSpecDestroy()
+//
+//   Dissassemble and Free the FOFSpec, but leave term bank and
+//   signature alone.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+void StructFOFSpecDestroy(StructFOFSpec_p ctrl)
+{
+   FormulaSet_p fset;
+   ClauseSet_p  cset;
+
+   while(!PStackEmpty(ctrl->clause_sets))
+   {
+      cset = PStackPopP(ctrl->clause_sets);
+      GCDeregisterClauseSet(ctrl->terms->gc, cset);
+      ClauseSetFree(cset);
+   }
+   PStackFree(ctrl->clause_sets);
+
+   while(!PStackEmpty(ctrl->formula_sets))
+   {
+      fset = PStackPopP(ctrl->formula_sets);
+      GCDeregisterFormulaSet(ctrl->terms->gc, fset);
+      FormulaSetFree(fset);
+   }
+   PStackFree(ctrl->formula_sets);
+   StrTreeFree(ctrl->parsed_includes);
+   GenDistribFree(ctrl->f_distrib);
+
+   StructFOFSpecCellFree(ctrl);
+}
 
 
 /*-----------------------------------------------------------------------
@@ -368,42 +441,16 @@ StructFOFSpec_p StructFOFSpecAlloc(void)
 
 void StructFOFSpecFree(StructFOFSpec_p ctrl)
 {
-   FormulaSet_p fset;
-   ClauseSet_p  cset;
+   TB_p  terms            = ctrl->terms;
+   Sig_p sig              = terms->sig;
+   TypeBank_p sort_table  = sig->type_bank;
 
-   while(!PStackEmpty(ctrl->clause_sets))
-   {
-      cset = PStackPopP(ctrl->clause_sets);
-      ClauseSetFree(cset);
-   }
-   PStackFree(ctrl->clause_sets);
+   StructFOFSpecDestroy(ctrl);
 
-   while(!PStackEmpty(ctrl->formula_sets))
-   {
-      fset = PStackPopP(ctrl->formula_sets);
-      FormulaSetFree(fset);
-   }
-   PStackFree(ctrl->formula_sets);
-
-   if(ctrl->sig)
-   {
-      if(ctrl->sig->sort_table)
-      {
-         SortTableFree(ctrl->sig->sort_table);
-         ctrl->sig->sort_table = NULL;
-      }
-      SigFree(ctrl->sig);
-      ctrl->terms->sig = NULL;
-   }
-   if(ctrl->terms)
-   {
-      TBFree(ctrl->terms);
-      ctrl->terms = NULL;
-   }
-   StrTreeFree(ctrl->parsed_includes);
-   GenDistribFree(ctrl->f_distrib);
-
-   StructFOFSpecCellFree(ctrl);
+   TypeBankFree(sort_table);
+   SigFree(sig);
+   terms->sig = NULL;
+   TBFree(terms);
 }
 
 
@@ -453,40 +500,56 @@ long StructFOFSpecCollectFCode(StructFOFSpec_p ctrl,
 /----------------------------------------------------------------------*/
 
 long StructFOFSpecParseAxioms(StructFOFSpec_p ctrl, PStack_p axfiles,
-                             IOFormat parse_format)
+                              IOFormat parse_format, char* default_dir)
 {
    PStackPointer i;
    char*        iname;
    FormulaSet_p fset;
-   ClauseSet_p  dummy;
+   ClauseSet_p  cset;
    Scanner_p    in;
    long         res = 0;
-   static IntOrP dummyVal = {0};
+   static IntOrP dummy = {0};
 
-
+   //printf(COMCHAR" XXX Called with %ld axiom files\n", PStackGetSP(axfiles));
    for(i=0; i<PStackGetSP(axfiles); i++)
    {
       iname = PStackElementP(axfiles, i);
       if(!StrTreeFind(&(ctrl->parsed_includes), iname))
       {
-         in = CreateScanner(StreamTypeFile, iname, true, NULL);
-         ScannerSetFormat(in, parse_format);
+         //printf("Calling with %s\n", iname);
+         in = CreateScanner(StreamTypeFile, iname, true, default_dir, false);
+         //printf("Result: %p\n", in);
+         if(in)
+         {
+            ScannerSetFormat(in, parse_format);
 
-         fprintf(GlobalOut, "# Parsing %s\n", iname);
-         dummy = ClauseSetAlloc();
-         fset = FormulaSetAlloc();
-         res += FormulaAndClauseSetParse(in, fset, dummy, ctrl->terms,
-                                         NULL,
-                                         &(ctrl->parsed_includes));
-         assert(ClauseSetCardinality(dummy)==0);
-         PStackPushP(ctrl->clause_sets, dummy);
-         PStackPushP(ctrl->formula_sets, fset);
-         StrTreeStore(&(ctrl->parsed_includes), iname, dummyVal, dummyVal);
+            fprintf(GlobalOut, COMCHAR" Parsing %s\n", iname);
+            cset = ClauseSetAlloc();
+            fset = FormulaSetAlloc();
+            TBGCRegisterFormulaSet(ctrl->terms, fset);
+            TBGCRegisterClauseSet(ctrl->terms, cset);
+            res += FormulaAndClauseSetParse(in, fset, cset, ctrl->terms,
+                                            NULL,
+                                            &(ctrl->parsed_includes));
+            assert(ClauseSetCardinality(cset)==0);
+            PStackPushP(ctrl->clause_sets, cset);
+            PStackPushP(ctrl->formula_sets, fset);
+            // printf(COMCHAR" %s has %ld formulas\n", iname, FormulaSetCardinality(fset));
+            StrTreeStore(&(ctrl->parsed_includes), iname, dummy, dummy);
 
-         DestroyScanner(in);
+            DestroyScanner(in);
+            //GenDistribSizeAdjust(ctrl->f_distrib, ctrl->terms->sig);
+            //GenDistribAddClauseSet(ctrl->f_distrib, clauses, 1);
+            //GenDistribAddFormulaSet(ctrl->f_distrib, formulas, trim, 1);
+        }
+         else
+         {
+            fprintf(GlobalOut, COMCHAR" Could not find %s\n", iname);
+         }
       }
    }
    ctrl->shared_ax_sp = PStackGetSP(ctrl->clause_sets);
+   ctrl->shared_ax_f_count = SigGetFCount(ctrl->terms->sig);
 
    return res;
 }
@@ -505,11 +568,11 @@ long StructFOFSpecParseAxioms(StructFOFSpec_p ctrl, PStack_p axfiles,
 //
 /----------------------------------------------------------------------*/
 
-void StructFOFSpecInitDistrib(StructFOFSpec_p ctrl)
+void StructFOFSpecInitDistrib(StructFOFSpec_p ctrl, bool trim)
 {
-   GenDistribSizeAdjust(ctrl->f_distrib, ctrl->sig);
+   GenDistribSizeAdjust(ctrl->f_distrib, ctrl->terms->sig);
    GenDistribAddClauseSets(ctrl->f_distrib, ctrl->clause_sets);
-   GenDistribAddFormulaSets(ctrl->f_distrib, ctrl->formula_sets);
+   GenDistribAddFormulaSets(ctrl->f_distrib, ctrl->formula_sets, trim);
 }
 
 
@@ -547,56 +610,59 @@ long ProofStateSinE(ProofState_p state, char* fname)
 
    if(!fname)
    {
-      printf("# No SInE strategy applied\n");
+      fprintf(GlobalOut, COMCHAR" No SInE strategy applied\n");
       return 0;
    }
-   printf("# SinE strategy is %s\n", fname);
+   fprintf(GlobalOut, COMCHAR" SinE strategy is %s\n", fname);
 
    filter = sine_get_filter(fname, &filters);
 
    axno_orig = ClauseSetCardinality(state->axioms)+
       FormulaSetCardinality(state->f_axioms);
 
-   /* printf("# Magic happens here %s!\n", fname);
-      printf("# Filter: ");
+   /* printf(COMCHAR" Magic happens here %s!\n", fname);
+      printf(COMCHAR" Filter: ");
       AxFilterPrint(stdout, filter);
       printf("\n"); */
 
    formulas = PStackAlloc();
    clauses  = PStackAlloc();
+   GCDeregisterFormulaSet(state->terms->gc, state->f_axioms);
+   GCDeregisterClauseSet(state->terms->gc, state->axioms);
+
    spec = StructFOFSpecCreate(state->terms);
+   StructFOFSpecAddProblem(spec, state->axioms, state->f_axioms, filter->trim_implications);
 
-   /* The following moves the responsibility for the sets into the spec! */
-   StructFOFSpecAddProblem(spec, state->axioms, state->f_axioms);
-   GCDeregisterFormulaSet(state->gc_terms, state->f_axioms);
-   GCDeregisterClauseSet(state->gc_terms, state->axioms);
 
-   /* ...so we need to povide fresh, empty axioms sets */
-   state->axioms   = ClauseSetAlloc();
-   state->f_axioms = FormulaSetAlloc();
-   GCRegisterFormulaSet(state->gc_terms, state->f_axioms);
-   GCRegisterClauseSet(state->gc_terms, state->axioms);
+   //StructFOFSpecInitDistrib(spec, filter->trim_implications);
 
-   StructFOFSpecInitDistrib(spec);
+   //GenDistribPrint(stdout, spec->f_distrib, 10);
    StructFOFSpecGetProblem(spec,
                            filter,
                            clauses,
                            formulas);
 
+   state->axioms   = ClauseSetAlloc();
+   state->f_axioms = FormulaSetAlloc();
+   TBGCRegisterFormulaSet(state->terms, state->f_axioms);
+   TBGCRegisterClauseSet(state->terms, state->axioms);
    PStackClausesMove(clauses, state->axioms);
    PStackFormulasMove(formulas, state->f_axioms);
    PStackFree(formulas);
    PStackFree(clauses);
+   /* ...so we need to povide fresh, empty axioms sets */
 
    /* Now rescue signature and term bank. */
-   spec->sig = NULL;
-   spec->terms = NULL;
-   StructFOFSpecFree(spec);
+   // spec->sig = NULL;
+   // spec->terms = NULL;
+   StructFOFSpecDestroy(spec);
 
    AxFilterSetFree(filters);
 
    axno = ClauseSetCardinality(state->axioms)+
       FormulaSetCardinality(state->f_axioms);
+
+   //printf(COMCHAR" ...ProofStateSinE()=%ld/%ld\n", axno, axno_orig);
 
    return axno_orig-axno;
 }

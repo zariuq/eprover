@@ -6,8 +6,8 @@ Author: Stephan Schulz (schulz@eprover.org)
 
 Contents
 
-  Handling of clausal definitons as used (up to now
-  implicietely) in splitting, i.e. data structures associating a
+  Handling of clausal definitions as used (up to now
+  implicitely) in splitting, i.e. data structures associating a
   clause with a fresh constant predicate symbol or literal.
 
   Copyright 2006 by the author.
@@ -130,16 +130,16 @@ Eqn_p GenDefLit(TB_p bank, FunCode pred, bool positive,
    {
       int arity = PStackGetSP(split_vars), i;
 
-      lside = TermDefaultCellAlloc();
+      lside = TermDefaultCellArityAlloc(arity);
       lside->f_code = pred;
       lside->arity = arity;
-      lside->args = TermArgArrayAlloc(arity);
-      for(i=0; i<arity; i++)
+
+      for(i = 0; i < arity; ++i)
       {
-    lside->args[i] = PStackElementP(split_vars, i);
+         lside->args[i] = PStackElementP(split_vars, i);
       }
    }
-   lside->sort = STBool;
+   lside->type = bank->sig->type_bank->bool_type;
    lside = TBTermTopInsert(bank, lside);
    res = EqnAlloc(lside, bank->true_term, bank, positive);
    EqnSetProp(res, EPIsSplitLit);
@@ -263,13 +263,10 @@ FunCode GetDefinitions(DefStore_p store, Eqn_p litlist,
    if(fresh)
    {
       def_pred    = SigGetNewPredicateCode(store->terms->sig, 0);
-      SigDeclareType(store->terms->sig, def_pred, TypeNewConstant(store->terms->sig->type_table, STBool));
+      SigDeclareType(store->terms->sig, def_pred, store->terms->sig->type_bank->bool_type);
 
-      if(OutputLevel >= 2 || BuildProofObject)
-      {
-         *res_form = GetFormulaDefinition(litlist, def_pred);
-         FormulaSetInsert(store->def_archive, *res_form);
-      }
+      *res_form = GetFormulaDefinition(litlist, def_pred);
+      FormulaSetInsert(store->def_archive, *res_form);
       *res_clause = GetClauseDefinition(litlist, def_pred, *res_form);
    }
    else
@@ -288,10 +285,7 @@ FunCode GetDefinitions(DefStore_p store, Eqn_p litlist,
                                        variant->ident);
          assert(assoc);
          *res_clause = NULL; /* Clause already exists */
-         if(OutputLevel >= 2 || BuildProofObject)
-         {
-            *res_form = assoc->val2.p_val;
-         }
+         *res_form = assoc->val2.p_val;
          def_pred = assoc->val1.i_val;
          ClauseFree(def_clause);
          EqnListFree(litlist);
@@ -301,12 +295,9 @@ FunCode GetDefinitions(DefStore_p store, Eqn_p litlist,
          IntOrP def_pred_store, def_form_store;
 
          def_pred = SigGetNewPredicateCode(store->terms->sig, 0);
-         SigDeclareType(store->terms->sig, def_pred, TypeNewConstant(store->terms->sig->type_table, STBool));
-         if(OutputLevel >= 2 || BuildProofObject)
-         {
-            *res_form = GetFormulaDefinition(litlist, def_pred);
-            FormulaSetInsert(store->def_archive, *res_form);
-         }
+         SigDeclareType(store->terms->sig, def_pred, store->terms->sig->type_bank->bool_type);
+         *res_form = GetFormulaDefinition(litlist, def_pred);
+         FormulaSetInsert(store->def_archive, *res_form);
          *res_clause = GetClauseDefinition(litlist, def_pred, *res_form);
 
          def_pred_store.i_val = def_pred;
@@ -328,5 +319,3 @@ FunCode GetDefinitions(DefStore_p store, Eqn_p litlist,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

@@ -1,22 +1,21 @@
 /*-----------------------------------------------------------------------
 
-File  : che_termweight.h
+  File  : che_termweight.h
 
-Author: could be anyone
+  Author: Stephan Schulz, yan
 
-Contents
- 
-  Auto generated. Your comment goes here ;-).
+  Contents
 
-  Copyright 2016 by the author.
-  This code is released under the GNU General Public Licence.
-  See the file COPYING in the main directory for details.
+  Iplementation of conjecture subterm weight (Term) from [CICM'16/Sec.3].
+
+  Copyright 1998-2018 by the author.
+  This code is released under the GNU General Public Licence and
+  the GNU Lesser General Public License.
+  See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Wed Nov  7 21:37:27 CET 2018
 
-<1> Tue Mar  8 22:40:31 CET 2016
-    New
 
 -----------------------------------------------------------------------*/
 
@@ -39,6 +38,7 @@ typedef struct termweightparamcell
    RelatedTermSet rel_terms;
 
    TB_p   eval_bank;
+   NumTree_p eval_freqs;
    long   vweight;
    long   fweight;
    long   cweight;
@@ -96,9 +96,6 @@ void TBInsertClauseTermsNormalized(
    Clause_p clause, 
    VarNormStyle var_norm, 
    RelatedTermSet rel_terms);
-
-void TBIncSubtermsFreqs(Term_p term);
-void TBCountTermFreqs(TB_p bank);
 
 #endif
 

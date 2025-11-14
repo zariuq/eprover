@@ -168,47 +168,7 @@ EPCtrl_p ECtrlCreate(char* prover, char* name,
                      char* extra_options,
                      long cpu_limit, char* file)
 {
-   DStr_p   cmd = DStrAlloc();
-   EPCtrl_p res = EPCtrlAlloc(name);
-   char           line[180];
-   char*          ret;
-
-   DStrAppendStr(cmd, prover);
-   DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, extra_options);
-   DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, E_OPTIONS);
-   DStrAppendInt(cmd, cpu_limit);
-   DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, file);
-
-   res->prob_time  = cpu_limit;
-   res->start_time = GetSecTime();
-   res->input_file = file;
-   /* printf("# Executing: %s\n", DStrView(cmd)); */
-   res->pipe = popen(DStrView(cmd), "r");
-   if(!res->pipe)
-   {
-      TmpErrno = errno;
-      SysError("Cannot start eprover subprocess", SYS_ERROR);
-   }
-   res->fileno = fileno(res->pipe);
-   ret = fgets(line, 180, res->pipe);
-   if(!ret || ferror(res->pipe))
-   {
-      printf("Error\n");
-   }
-
-   //fprintf(GlobalOut, "# Line = '%s'", l);
-   if(!strstr(line, "# Pid: "))
-   {
-      Error("Cannot get eprover PID", OTHER_ERROR);
-   }
-   res->pid = atoi(line+7);
-   DStrAppendStr(res->output, line);
-
-   DStrFree(cmd);
-   return res;
+   return ECtrlCreateGeneric(prover, name, E_OPTIONS, extra_options, cpu_limit, file);
 }
 
 
@@ -229,27 +189,36 @@ EPCtrl_p ECtrlCreate(char* prover, char* name,
 /----------------------------------------------------------------------*/
 
 EPCtrl_p ECtrlCreateGeneric(char* prover, char* name,
-                            char* options, long cpu_limit,
-                            char* file)
+                            char* options, char* extra_options,
+                            long cpu_limit, char* file)
 {
    DStr_p   cmd = DStrAlloc();
-   EPCtrl_p res = EPCtrlAlloc(name);
-   char           line[180];
-   char*          ret;
+   EPCtrl_p res;
+   char     line[180];
+   char*    ret;
+
+   DStr_p procname = DStrAlloc();
+   DStrAppendStr(procname, name);
+   DStrAppendStr(procname, " => ");
+   DStrAppendStr(procname, options);
+   res = EPCtrlAlloc(DStrView(procname));
+   DStrFree(procname);
 
    DStrAppendStr(cmd, prover);
-   DStrAppendStr(cmd, " ");
+   DStrAppendStr(cmd, E_OPTIONS_BASE);
    DStrAppendStr(cmd, options);
    DStrAppendStr(cmd, " ");
-   DStrAppendStr(cmd, E_OPTIONS_BASE);
+   DStrAppendStr(cmd, extra_options);
+   DStrAppendStr(cmd, " --cpu-limit=");
    DStrAppendInt(cmd, cpu_limit);
    DStrAppendStr(cmd, " ");
    DStrAppendStr(cmd, file);
+   //printf(COMCHAR" Command: %s\n", DStrView(cmd));
 
    res->prob_time  = cpu_limit;
    res->start_time = GetSecTime();
    res->input_file = file;
-   printf("# Executing: %s\n", DStrView(cmd));
+   //printf(COMCHAR" Executing: %s\n", DStrView(cmd));
    res->pipe = popen(DStrView(cmd), "r");
    if(!res->pipe)
    {
@@ -260,11 +229,10 @@ EPCtrl_p ECtrlCreateGeneric(char* prover, char* name,
    ret = fgets(line, 180, res->pipe);
    if(!ret || ferror(res->pipe))
    {
-      printf("Error\n");
+      Error("Cannot read eprover PID line", OTHER_ERROR);
    }
-
-   //fprintf(GlobalOut, "# Line = '%s'", l);
-   if(!strstr(line, "# Pid: "))
+   // fprintf(GlobalOut, COMCHAR" Line = %s", line);
+   if(!strstr(line, COMCHAR" Pid: "))
    {
       Error("Cannot get eprover PID", OTHER_ERROR);
    }
@@ -272,6 +240,7 @@ EPCtrl_p ECtrlCreateGeneric(char* prover, char* name,
    DStrAppendStr(res->output, line);
 
    DStrFree(cmd);
+   //printf(COMCHAR" eprover subprocess started\n");
    return res;
 }
 
@@ -305,6 +274,10 @@ bool EPCtrlGetResult(EPCtrl_p ctrl, char* buffer, long buf_size)
       DStrAppendStr(ctrl->output, l);
 
       if(strstr(buffer, SZS_THEOREM_STR))
+      {
+         ctrl->result = PRTheorem;
+      }
+      else if(strstr(buffer, SZS_CONTRAAX_STR))
       {
          ctrl->result = PRTheorem;
       }
@@ -508,6 +481,7 @@ EPCtrl_p EPCtrlSetGetResult(EPCtrlSet_p set, bool delete_files)
    int maxfd = 0,i;
    EPCtrl_p handle, res = NULL;
    struct timeval waittime;
+   int sel_success;
 
    FD_ZERO(&readfds);
    FD_ZERO(&writefds);
@@ -517,35 +491,38 @@ EPCtrl_p EPCtrlSetGetResult(EPCtrlSet_p set, bool delete_files)
 
    maxfd = EPCtrlSetFDSet(set, &readfds);
 
-   select(maxfd+1, &readfds, &writefds, &errorfds, &waittime);
+   sel_success = select(maxfd+1, &readfds, &writefds, &errorfds, &waittime);
 
-   for(i=0; i<=maxfd; i++)
+   if(sel_success !=-1)
    {
-      if(FD_ISSET(i, &readfds))
+      for(i=0; i<=maxfd; i++)
       {
-         handle = EPCtrlSetFindProc(set, i);
-         eof = EPCtrlGetResult(handle, set->buffer, EPCTRL_BUFSIZE);
-         if(eof)
+         if(FD_ISSET(i, &readfds))
          {
-            switch(handle->result)
+            handle = EPCtrlSetFindProc(set, i);
+            eof = EPCtrlGetResult(handle, set->buffer, EPCTRL_BUFSIZE);
+            if(eof)
             {
-            case PRNoResult:
-                  break;
-            case PRTheorem:
-            case PRUnsatisfiable:
-                  res = handle;
-               break;
-            case PRSatisfiable:
-            case PRCounterSatisfiable:
-            case PRFailure:
-                  /* Process terminates, but no proof found -> Remove it*/
-                  fprintf(GlobalOut, "# No proof found by %s\n",
-                          handle->name);
+               switch(handle->result)
+               {
+               case PRNoResult:
+                     break;
+               case PRTheorem:
+               case PRUnsatisfiable:
+                     res = handle;
+                     break;
+               case PRSatisfiable:
+               case PRCounterSatisfiable:
+               case PRFailure:
+                     /* Process terminates, but no proof found -> Remove it*/
+                     fprintf(GlobalOut, COMCHAR" No proof found by %s\n",
+                             handle->name);
 
-                  EPCtrlSetDeleteProc(set, handle, delete_files);
-                  break;
-            default:
-                  assert(false && "Impossible ProverResult");
+                     EPCtrlSetDeleteProc(set, handle, delete_files);
+                     break;
+               default:
+                     assert(false && "Impossible ProverResult");
+               }
             }
          }
       }

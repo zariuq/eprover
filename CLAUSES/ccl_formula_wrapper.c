@@ -22,7 +22,7 @@ Changes
 -----------------------------------------------------------------------*/
 
 #include "ccl_formula_wrapper.h"
-
+#include <clb_simple_stuff.h>
 
 
 /*---------------------------------------------------------------------*/
@@ -30,7 +30,6 @@ Changes
 /*---------------------------------------------------------------------*/
 
 long global_formula_counter = LONG_MIN;
-long FormulaDefLimit        = TFORM_RENAME_LIMIT;
 bool FormulasKeepInputNames = true;
 
 
@@ -43,7 +42,72 @@ bool FormulasKeepInputNames = true;
 /*                         Internal Functions                          */
 /*---------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------
+//
+// Function: handle_ho_def()
+//
+//   Parse higher order definitions of form s = t where both s and t
+//   are non-formula terms or p = f where p is a predicate symbol
+//   and f is a formula.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
 
+TFormula_p handle_ho_def(Scanner_p in, TB_p bank)
+{
+   assert(problemType == PROBLEM_HO);
+
+   bool in_parens = false;
+
+   if(TestInpTok(in, OpenBracket))
+   {
+      AcceptInpTok(in, OpenBracket);
+      in_parens = true;
+   }
+
+   Term_p lside_term = TBTermParse(in, bank);
+   if(TypeIsBool(lside_term->type))
+   {
+      TFormula_p lside = EqnTermsTBTermEncode(bank, lside_term,
+                                              bank->true_term, true, PENormal);
+      if(!TestInpTok(in, EqualSign))
+      {
+         AktTokenError(in, "E currently supports definitions of type <predicate "
+                           " symbol> = <closed LFHOL formula>",
+                       false);
+      }
+
+      AcceptInpTok(in, EqualSign);
+      TFormula_p res =  TFormulaFCodeAlloc(bank, bank->sig->equiv_code,
+                                           lside, TFormulaTSTPParse(in, bank));
+      if(in_parens)
+      {
+         AcceptInpTok(in, CloseBracket);
+      }
+      return res;
+   }
+   else
+   {
+      bool positive = true;
+      if(TestInpTok(in, NegEqualSign))
+      {
+         positive = false;
+      }
+      AcceptInpTok(in, EqualSign|NegEqualSign);
+      Term_p rside = TBTermParse(in, bank);
+      TFormula_p res = EqnTermsTBTermEncode(bank, lside_term, rside,
+                                            positive, PENormal);
+      if(in_parens)
+      {
+         AcceptInpTok(in, CloseBracket);
+      }
+      return res;
+   }
+   return NULL;
+}
 
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
@@ -232,7 +296,7 @@ char* WFormulaGetId(WFormula_p form)
       id = form->ident;
       prefix = 'c';
    }
-   sprintf(ident, "%c_0_%ld", prefix, id);
+   snprintf(ident, 31, "%c_0_%ld", prefix, id);
    return ident;
 }
 
@@ -260,6 +324,7 @@ WFormula_p WFormulaTPTPParse(Scanner_p in, TB_p terms)
                           AktToken(in)->line,
                           AktToken(in)->column);
    AcceptInpId(in, "input_formula");
+   SetProblemType(PROBLEM_FO);
    AcceptInpTok(in, OpenBracket);
    CheckInpTok(in, Name|PosInt);
    info->name = DStrCopy(AktToken(in)->literal);
@@ -363,6 +428,9 @@ WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms)
    WFormula_p        handle;
    ClauseInfo_p      info;
    bool              is_tcf = false;
+   DStr_p            source_name;
+   long              line, column;
+   StreamType        inptype;
 
    info = ClauseInfoAlloc(NULL, DStrView(AktToken(in)->source),
                           AktToken(in)->line,
@@ -372,11 +440,21 @@ WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms)
    {
       is_tcf = true;
    }
-   AcceptInpId(in, "fof|tff|tcf");
+
+   if(TestInpId(in, "thf"))
+   {
+      SetProblemType(PROBLEM_HO);
+   }
+   else if(TestInpId(in, "fof|tff|tcf"))
+   {
+      SetProblemType(PROBLEM_FO);
+   }
+
+   AcceptInpId(in, "fof|tff|thf|tcf");
    AcceptInpTok(in, OpenBracket);
    CheckInpTok(in, Name|PosInt|SQString);
    info->name = DStrCopy(AktToken(in)->literal);
-   // printf("# Parsing: %s\n", info->name);
+   // printf(COMCHAR" Parsing: %s\n", info->name);
    NextToken(in);
    AcceptInpTok(in, Comma);
 
@@ -414,19 +492,49 @@ WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms)
                          "plain|unknown");
       AcceptInpTok(in, Comma);
 
-      // printf("# Formula Start!\n");
+      // printf(COMCHAR" Formula Start!\n");
 
-      if(is_tcf)
+      source_name = DStrGetRef(AktToken(in)->source);
+      inptype     = AktToken(in)->stream_type;
+      line        = AktToken(in)->line;
+      column      = AktToken(in)->column;
+
+      if(TestInpId(in, "$distinct"))
       {
-         // printf("# Tcf Start!\n");
+         tform = TSTPDistinctParse(in, terms);
+         // fprintf(stderr, COMCHAR" $distinct parsed!: ");
+         // TFormulaTPTPPrint(stderr, terms, tform, true, false);
+         // fprintf(stderr, " : ");
+         // TermPrintDbg(stderr, tform, terms->sig, DEREF_NEVER);
+         // fprintf(stderr, ";\n");
+      }
+      else if(is_tcf)
+      {
+         // printf(COMCHAR" Tcf Start!\n");
          tform = TcfTSTPParse(in, terms);
-         // printf("# Tcf Done!\n");
+         // printf(COMCHAR" Tcf Done!\n");
       }
       else
       {
-         // printf("# TFormula Start!\n");
+         //fprintf(stderr, COMCHAR" TFormula Start!\n");
          tform = TFormulaTSTPParse(in, terms);
+         //fprintf(stderr, COMCHAR" TFormula parsed!: ");
+         //TFormulaTPTPPrint(stderr, terms, tform, true, false);
+         //fprintf(stderr, " : ");
+         //TermPrintDbg(stderr, tform, terms->sig, DEREF_NEVER);
+         //fprintf(stderr, ";\n");
       }
+
+
+      if(TFormulaHasFreeVars(terms, tform))
+      {
+         Error("%s Formula has free variables (check parentheses "
+               "and quantifier precedence)",
+               SYNTAX_ERROR,
+               PosRep(inptype, source_name, line, column));
+      }
+      DStrReleaseRef(source_name);
+
       handle = WTFormulaAlloc(terms, tform);
    }
 
@@ -446,20 +554,23 @@ WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms)
    FormulaSetType(handle, type);
    FormulaSetProp(handle, initial|CPInitial);
    handle->info = info;
-
-   // printf("# Formula complete!\n");
+   //WFormulaTSTPPrintFlex(stdout, handle, true, true, false);
+   //printf("\n");
+   // printf(COMCHAR" Formula complete!\n");
    return handle;
 }
 
 
 
 
+
 /*-----------------------------------------------------------------------
 //
-// Function: WFormulaTSTPPrint()
+// Function: WFormulaTSTPPrintFlex()
 //
 //   Print a formula in TSTP format. If !complete, leave of the
-//   trailing ")." for adding optional stuff.
+//   trailing ")." for adding optional stuff. If "as_formula" is true,
+//   print clauses as (universally quantified) formulas.
 //
 // Global Variables: -
 //
@@ -467,24 +578,32 @@ WFormula_p WFormulaTSTPParse(Scanner_p in, TB_p terms)
 //
 /----------------------------------------------------------------------*/
 
-void WFormulaTSTPPrint(FILE* out, WFormula_p form, bool fullterms,
-             bool complete)
+void WFormulaTSTPPrintFlex(FILE* out, WFormula_p form, bool fullterms,
+                           bool complete, bool as_formula)
 {
    char *typename = "plain", *formula_kind = "fof";
    bool is_untyped = TFormulaIsUntyped(form->tformula);
 
+   //SigPrint(stdout, form->terms->sig);
 
-   if(form->is_clause && is_untyped)
+   if(problemType == PROBLEM_FO)
    {
-      formula_kind = "cnf";
+      if(form->is_clause && is_untyped && !as_formula)
+      {
+         formula_kind = "cnf";
+      }
+      else if(form->is_clause && !as_formula)
+      {
+         formula_kind = "tcf";
+      }
+      else if(!is_untyped)
+      {
+         formula_kind = "tff";
+      }
    }
-   else if(form->is_clause)
+   else
    {
-      formula_kind = "tcf";
-   }
-   else if(!is_untyped)
-   {
-      formula_kind = "tff";
+      formula_kind = "thf";
    }
 
    switch(FormulaQueryType(form))
@@ -518,15 +637,21 @@ void WFormulaTSTPPrint(FILE* out, WFormula_p form, bool fullterms,
 
    if(form->is_clause)
    {
-      Clause_p clause = WFormClauseToClause(form);
-      ClauseTSTPCorePrint(out, clause, fullterms);
-      ClauseFree(clause);
+      if(as_formula)
+      {
+         TFormula_p closure =  TFormulaClosure(form->terms, form->tformula, true);
+         TFormulaTPTPPrint(out, form->terms, closure, fullterms, false);
+      }
+      else
+      {
+         Clause_p clause = WFormClauseToClause(form);
+         ClauseTSTPCorePrint(out, clause, fullterms);
+         ClauseFree(clause);
+      }
    }
    else
    {
-      //fprintf(out, "");
       TFormulaTPTPPrint(out, form->terms, form->tformula,fullterms, false);
-      fprintf(out, "");
       //fprintf(out, "<dummy %p in %p>", form->tformula, form->terms);
    }
    if(complete)
@@ -534,6 +659,58 @@ void WFormulaTSTPPrint(FILE* out, WFormula_p form, bool fullterms,
       fprintf(out, ").");
    }
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: WFormulaAppEncode()
+//
+//   Encodes terms in wrapped formula's literals using app encoding.
+//   Initial WFormula is not changed.
+//
+// Global Variables: -
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void WFormulaAppEncode(FILE* out, WFormula_p form)
+{
+   char *typename = "plain", *formula_kind = "tff";
+
+   switch(FormulaQueryType(form))
+   {
+   case CPTypeAxiom:
+         if(FormulaQueryProp(form, CPInputFormula))
+         {
+            typename = "axiom";
+         }
+         break;
+   case CPTypeHypothesis:
+         typename = "hypothesis";
+         break;
+   case CPTypeConjecture:
+         typename = "conjecture";
+         break;
+   case CPTypeQuestion:
+         typename = "question";
+         break;
+   case CPTypeLemma:
+         typename = "lemma";
+         break;
+   case CPTypeNegConjecture:
+         typename = "negated_conjecture";
+         break;
+   default:
+    break;
+   }
+   fprintf(out, "%s(%s, %s", formula_kind, WFormulaGetId(form), typename);
+   fprintf(out, ", ");
+
+   assert(!form->is_clause);
+   TFormulaAppEncode(out, form->terms, form->tformula);
+   fprintf(out, ").");
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -604,7 +781,7 @@ WFormula_p WFormClauseParse(Scanner_p in, TB_p terms)
    handle->info = NULL;
    ClauseFree(handle);
 
-   //printf("# WFormClauseParse: ");
+   //printf(COMCHAR" WFormClauseParse: ");
    //WFormulaPrint(stdout, wform, true);
    //printf("\n");
    return wform;
@@ -626,6 +803,7 @@ WFormula_p WFormClauseParse(Scanner_p in, TB_p terms)
 Clause_p WFormClauseToClause(WFormula_p form)
 {
    Clause_p res  = TFormulaCollectClause(form->tformula, form->terms, NULL);
+
    res->properties = form->properties;
    if(form->info)
    {
@@ -714,7 +892,7 @@ long WFormulaReturnFCodes(WFormula_p form, PStack_p f_codes)
    {
       t = PStackElementP(stack,i);
       TermCellDelProp(t, TPOpFlag);
-      if(!TermIsVar(t))
+      if(!TermIsAnyVar(t) && !TermIsPhonyApp(t))
       {
          if(!SigQueryFuncProp(sig, t->f_code, FPOpFlag))
          {
@@ -783,6 +961,54 @@ WFormula_p WFormulaOfClause(Clause_p clause, TB_p bank)
    form = TFormulaClosure(bank, form, true);
 
    res = WTFormulaAlloc(bank, form);
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: WFormulaGetLambdaDefinedSym
+//
+//   If the formula is an axiom tagged with 'definition' role then
+//   extract the function code of the defined symbol. In case
+//   of a format error (definition tag, but nothing is defined)
+//   or tag is not present  return -1.
+//
+//   Allocate a formula.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+FunCode WFormulaGetLambdaDefinedSym(WFormula_p form)
+{
+   FunCode res = -1;
+   if(FormulaQueryProp(form, CPIsLambdaDef))
+   {
+      Term_p tform = form->tformula;
+      Sig_p sig = form->terms->sig;
+      while (tform->f_code == sig->qall_code && tform->arity == 2)
+      {
+         tform = tform->args[1];
+      }
+
+      Term_p lhs = NULL;
+      if (tform->f_code == sig->eqn_code)
+      {
+         lhs = tform->args[0];
+      }
+      else if(tform->f_code == sig->equiv_code &&
+              tform->args[0]->f_code == sig->eqn_code)
+      {
+         lhs = tform->args[0]->args[0];
+      }
+
+      if(lhs && lhs->f_code > sig->internal_symbols)
+      {
+         res = lhs->f_code;
+      }
+   }
    return res;
 }
 

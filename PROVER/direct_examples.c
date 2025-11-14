@@ -96,6 +96,7 @@ OptCell opts[] =
 char   *outname = NULL;
 double neg_proportion = 1;
 long   neg_examples = 200;
+bool   app_encode = false;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -115,7 +116,7 @@ int main(int argc, char* argv[])
    CLState_p       state;
    Scanner_p       in;
    PCLProt_p       prot;
-   long            steps, proof_steps, neg_steps;
+   long            proof_steps, neg_steps;
    int             i;
 
    assert(argv[0]);
@@ -138,12 +139,11 @@ int main(int argc, char* argv[])
    {
       CLStateInsertArg(state, "-");
    }
-   steps = 0;
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL, true);
       ScannerSetFormat(in, TPTPFormat);
-      steps+=PCLProtParse(in, prot);
+      PCLProtParse(in, prot);
       CheckInpTok(in, NoToken);
       DestroyScanner(in);
    }
@@ -157,9 +157,9 @@ int main(int argc, char* argv[])
    proof_steps = PCLProtCountProp(prot, PCLIsProofStep);
    neg_steps = proof_steps?neg_proportion*proof_steps:neg_examples;
    PCLProtSelectExamples(prot, neg_steps);
-   fprintf(GlobalOut, "# Axioms:\n");
+   fprintf(GlobalOut, COMCHAR" Axioms:\n");
    PCLProtPrintPropClauses(GlobalOut, prot, PCLIsInitial, lop_format);
-   fprintf(GlobalOut, ".\n\n# Examples:\n");
+   fprintf(GlobalOut, ".\n\n"COMCHAR" Examples:\n");
    PCLProtPrintExamples(GlobalOut, prot);
 
    PCLProtFree(prot);

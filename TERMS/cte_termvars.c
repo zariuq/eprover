@@ -1,25 +1,22 @@
 /*-----------------------------------------------------------------------
 
-File  : cte_termvars.c
+  File  : cte_termvars.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Functions for the management of shared variables.
 
-  Copyright 1998, 1999 by the author.
+  Copyright 1998, 1999, 2008 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Wed Feb 25 00:48:17 MET 1998
 
-<1> Wed Feb 25 00:48:17 MET 1998
-    new
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "cte_termvars.h"
 
@@ -42,15 +39,16 @@ Changes
 
 /*-----------------------------------------------------------------------
 //
-// Function: var_named_new
-//  create a new VarBankNamed_p
+// Function: var_named_new()
 //
+//  Create a new VarBankNamedCell associating name and variable.
 //
 // Global Variables: -
 //
 // Side Effects    : memory
 //
 /----------------------------------------------------------------------*/
+
 VarBankNamed_p var_named_new(Term_p var, char* name)
 {
    VarBankNamed_p res;
@@ -66,15 +64,16 @@ VarBankNamed_p var_named_new(Term_p var, char* name)
 
 /*-----------------------------------------------------------------------
 //
-// Function: var_named_free
-//  free a VarBankNamed_p
+// Function: var_named_free()
 //
+//  free a VarBankNamed structure.
 //
 // Global Variables: -
 //
 // Side Effects    : memory
 //
 /----------------------------------------------------------------------*/
+
 void var_named_free(VarBankNamed_p junk)
 {
    FREE(junk->name);
@@ -84,15 +83,16 @@ void var_named_free(VarBankNamed_p junk)
 
 /*-----------------------------------------------------------------------
 //
-// Function: clear_env_stack
-//  clear the env stack, removing all named cells
+// Function: clear_env_stack()
 //
+//  clear the env stack, removing all named cells
 //
 // Global Variables: -
 //
 // Side Effects    : Memory operations
 //
 /----------------------------------------------------------------------*/
+
 void clear_env_stack(VarBank_p bank)
 {
    VarBankNamed_p named;
@@ -124,20 +124,23 @@ void clear_env_stack(VarBank_p bank)
 //
 /----------------------------------------------------------------------*/
 
-VarBank_p VarBankAlloc(SortTable_p sort_table)
+VarBank_p VarBankAlloc(TypeBank_p type_bank)
 {
    VarBank_p handle;
 
-   handle = VarBankCellAlloc();
-   handle->var_count = 0;
+   handle              = VarBankCellAlloc();
+   handle->id          = "Unpaired";
+   handle->var_count   = 0;
    handle->fresh_count = 0;
-   handle->sort_table = sort_table;
-   handle->max_var = 0;
-   handle->varstacks = PDArrayAlloc(INITIAL_SORT_STACK_SIZE, 5);
-   handle->v_counts  = PDIntArrayAlloc(INITIAL_SORT_STACK_SIZE, 5);
-   handle->variables = PDArrayAlloc(DEFAULT_VARBANK_SIZE, GROW_EXPONENTIAL);
-   handle->ext_index = NULL;
-   handle->env = PStackAlloc();
+   handle->sort_table  = type_bank;
+   handle->max_var     = 0;
+   handle->varstacks   = PDArrayAlloc(INITIAL_SORT_STACK_SIZE, 5);
+   handle->v_counts    = PDIntArrayAlloc(INITIAL_SORT_STACK_SIZE, 5);
+   handle->variables   = PDArrayAlloc(DEFAULT_VARBANK_SIZE, GROW_EXPONENTIAL);
+   handle->ext_index   = NULL;
+   handle->env         = PStackAlloc();
+   handle->shadow      = NULL;
+   handle->term_bank   = NULL;
    return handle;
 }
 
@@ -183,7 +186,61 @@ void VarBankFree(VarBank_p junk)
    }
    PDArrayFree(junk->variables);
 
+   if(junk->shadow)
+   {
+      junk->shadow->shadow = NULL;
+   }
    VarBankCellFree(junk);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: VarBankPairShadow()
+//
+//   Pair two variable banks to ensure that they ave consistent
+//   id/variable mappings. Primary may contain variables, secondary
+//   should be empty.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void VarBankPairShadow(VarBank_p primary, VarBank_p secondary)
+{
+   long sort;
+   PStackPointer i;
+   PStack_p varstack;
+   Term_p var;
+
+   assert(primary);
+   assert(secondary);
+   assert(secondary->var_count == 0);
+
+   primary->shadow      = secondary;
+   secondary->shadow    = primary;
+   primary->id          = "Primary";
+   secondary->id        = "Secondary";
+   secondary->term_bank = primary->term_bank;
+   assert(primary->term_bank);
+
+   // Create primary vars in secondary
+   for(sort=0; sort < PDArraySize(primary->varstacks); sort++)
+   {
+      varstack = PDArrayElementP(primary->varstacks, sort);
+      if(varstack)
+      {
+         for(i=0; i<PStackGetSP(varstack); i++)
+         {
+            var = PStackElementP(varstack, i);
+            assert(!VarIsAltVar(var));
+            assert(var->type->type_uid == sort);
+            VarBankVarAlloc(secondary, var->f_code, var->type);
+         }
+      }
+   }
+   secondary->fresh_count = primary->fresh_count;
 }
 
 
@@ -199,7 +256,7 @@ void VarBankFree(VarBank_p junk)
 //
 /----------------------------------------------------------------------*/
 
-VarBankStack_p VarBankCreateStack(VarBank_p bank, SortType sort)
+VarBankStack_p VarBankCreateStack(VarBank_p bank, TypeUniqueID sort)
 {
    VarBankStack_p res;
 
@@ -263,7 +320,6 @@ void VarBankSetVCountsToUsed(VarBank_p bank)
       }
    }
 }
-
 
 /*-----------------------------------------------------------------------
 //
@@ -410,7 +466,7 @@ Term_p VarBankExtNameFind(VarBank_p bank, char* name)
 
 /*-----------------------------------------------------------------------
 //
-// Function: VarBankVarAlloc()
+// Function:var_bank_var_alloc()
 //
 //   Return a pointer to the newly created variable
 //   with the given f_code and sort in the variable bank.
@@ -421,28 +477,61 @@ Term_p VarBankExtNameFind(VarBank_p bank, char* name)
 //
 /----------------------------------------------------------------------*/
 
-Term_p VarBankVarAlloc(VarBank_p bank, FunCode f_code, SortType sort)
+Term_p var_bank_var_alloc(VarBank_p bank, FunCode f_code, Type_p type)
 {
    Term_p var;
+   VarBankStack_p stack = VarBankGetStack(bank, type->type_uid);
 
    assert(!PDArrayElementP(bank->variables, -f_code));
 
    var = TermDefaultCellAlloc();
    TermCellSetProp(var, TPIsShared);
+   if(TypeIsArrow(type))
+   {
+      TermCellSetProp(var, TPHasEtaExpandableSubterm);
+   }
 
    var->weight = DEFAULT_VWEIGHT;
    var->v_count = 1;
    var->f_count = 0;
    var->entry_no = f_code;
    var->f_code = f_code;
-   var->sort = sort;
+   var->type = type;
 
    PDArrayAssignP(bank->variables, -f_code, var);
+   if(!VarIsAltVar(var))
+   {
+      PStackPushP(stack, var);
+   }
    bank->max_var = MAX(-f_code, bank->max_var);
    bank->var_count++;
+   TermSetBank(var, bank->term_bank);
 
-   assert(var->sort != STNoSort);
+   assert(var->type);
+   return var;
+}
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: VarBankVarAlloc()
+//
+//   Return a pointer to the newly created variable
+//   with the given f_code and sort in the variable bank.
+//
+// Global Variables: -
+//
+// Side Effects    : May change variable bank and its shadow
+//
+/----------------------------------------------------------------------*/
+
+Term_p VarBankVarAlloc(VarBank_p bank, FunCode f_code, Type_p type)
+{
+   Term_p var = var_bank_var_alloc(bank, f_code, type);
+   if(bank->shadow)
+   {
+      var_bank_var_alloc(bank->shadow, f_code, type);
+   }
    return var;
 }
 
@@ -466,25 +555,31 @@ Term_p VarBankVarAlloc(VarBank_p bank, FunCode f_code, SortType sort)
 //
 /----------------------------------------------------------------------*/
 
-Term_p VarBankGetFreshVar(VarBank_p bank, SortType sort)
+Term_p  VarBankGetFreshVar(VarBank_p bank, Type_p t)
 {
    Term_p res;
 
-   int v_count = PDArrayElementInt(bank->v_counts, sort);
-   VarBankStack_p stack = VarBankGetStack(bank, sort);
+   int v_count = PDArrayElementInt(bank->v_counts, t->type_uid);
+   VarBankStack_p stack = VarBankGetStack(bank, t->type_uid);
+   assert(stack);
    if(UNLIKELY(PStackGetSP(stack)<=v_count))
    {
+      //printf(COMCHAR" XXX %s %ld %d  ", bank->id, PStackGetSP(stack), v_count);
       bank->fresh_count+=2;
-      res = VarBankVarAssertAlloc(bank, -(bank->fresh_count), sort);
-      PStackPushP(stack,res);
+      res = VarBankVarAssertAlloc(bank, -(bank->fresh_count), t);
+      //printf("=> %ld %d\n", PStackGetSP(stack), v_count);
       assert(PStackGetSP(stack)>v_count);
+      if(bank->shadow)
+      {
+         bank->shadow->fresh_count = bank->fresh_count;
+      }
    }
    else
    {
       res = PStackElementP(stack, v_count);
    }
    v_count++;
-   PDArrayAssignInt(bank->v_counts, sort, v_count);
+   PDArrayAssignInt(bank->v_counts, t->type_uid, v_count);
 
    return res;
 }
@@ -544,7 +639,7 @@ Term_p VarBankExtNameAssertAlloc(VarBank_p bank, char* name)
 //
 /----------------------------------------------------------------------*/
 
-Term_p VarBankExtNameAssertAllocSort(VarBank_p bank, char* name, SortType sort)
+Term_p VarBankExtNameAssertAllocSort(VarBank_p bank, char* name, Type_p type)
 {
    Term_p    var;
    StrTree_p handle, test;
@@ -552,15 +647,15 @@ Term_p VarBankExtNameAssertAllocSort(VarBank_p bank, char* name, SortType sort)
 
    if(Verbose>=5)
    {
-      fprintf(stderr, "Alloc variable %s with sort ", name);
-      SortPrintTSTP(stderr, bank->sort_table, sort);
+      fprintf(stderr, COMCHAR" Alloc variable %s with sort ", name);
+      TypePrintTSTP(stderr, bank->sort_table, type);
       fputc('\n', stderr);
    }
 
    handle = StrTreeFind(&(bank->ext_index), name);
    if(!handle)
    {
-      var = VarBankGetFreshVar(bank, sort);
+      var = VarBankGetFreshVar(bank, type);
       handle = StrTreeCellAlloc();
       handle->key = SecureStrdup(name);
       handle->val1.p_val = var;
@@ -571,14 +666,14 @@ Term_p VarBankExtNameAssertAllocSort(VarBank_p bank, char* name, SortType sort)
    else
    {
       var = handle->val1.p_val;
-      if(var->sort != sort)
+      if(var->type != type)
       {
          /* save old var name */
          named = var_named_new(var, name);
          PStackPushP(bank->env, named);
 
          /* replace by new variable (of given sort) */
-         var = VarBankGetFreshVar(bank, sort);
+         var = VarBankGetFreshVar(bank, type);
          handle->val1.p_val = var;
          handle->val2.i_val = var->f_code;
       }
@@ -635,7 +730,13 @@ void VarBankPopEnv(VarBank_p bank)
 
       if(test)
       {
-         StrTreeCellFree(handle);  /* already present */
+         // StrTree insert compares only by the key:
+         // if varable with the same name but with the different
+         // type exists, then type will not be overwritten.
+         test->val1.p_val = handle->val1.p_val;
+         test->val2.i_val = handle->val2.i_val;
+         FREE(handle->key);
+         StrTreeCellFree(handle);
       }
    }
 }
@@ -652,7 +753,6 @@ void VarBankPopEnv(VarBank_p bank)
 // Side Effects    : -
 //
 /----------------------------------------------------------------------*/
-
 long VarBankCardinality(VarBank_p bank)
 {
    return bank->var_count;
@@ -678,7 +778,9 @@ long VarBankCollectVars(VarBank_p bank, PStack_p into)
    FunCode i;
    Term_p t;
 
-   for (i=0; i < PDArraySize(bank->variables); i++)
+
+   printf("VarBankCollectVars()...\n");
+   for (i=0; i < bank->max_var; i++)
    {
       t = PDArrayElementP(bank->variables, i);
       if(t)
@@ -687,6 +789,7 @@ long VarBankCollectVars(VarBank_p bank, PStack_p into)
          res ++;
       }
    }
+   printf("...VarBankCollectVars()\n");
    return res;
 }
 

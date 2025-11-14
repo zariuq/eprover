@@ -22,8 +22,6 @@
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-  Changes
-
   Created: Mon Sep 22 00:15:39 MET DST 1997
 
   -----------------------------------------------------------------------*/
@@ -35,7 +33,9 @@
 #include <clb_numtrees.h>
 #include <cio_basicparser.h>
 #include <cte_varsets.h>
+#include <cte_dbvars.h>
 #include <cte_termcellstore.h>
+#include <cte_garbage_coll.h>
 
 /*---------------------------------------------------------------------*/
 /*                    Data type declarations                           */
@@ -48,47 +48,42 @@ typedef struct tbcell
                                     inserted into the term bank? This
                                     counts all attempted insertions
                                     (as a measure of work done. */
+   unsigned long long recovered; /* How many terms have been recovered
+                                    by garbage collection? */
    Sig_p         sig;            /* Store sig info */
    VarBank_p     vars;           /* Information about (shared) variables */
+   DBVarBank_p   db_vars;        /* de Bruijn (shared) variable bank
+                                    All the de Bruijn variables
+                                    are requested from here. */
    Term_p        true_term;      /* Pointer to the special term with the
                                     $true constant. */
    Term_p        false_term;     /* Pointer to the special term with the
                                     $false constant. */
-   Term_p        min_term;       /* A small (ideally the minimal
+   PDArray_p      min_terms;     /* A small (ideally the minimal
                                     possible) term, to be used for RHS
-                                    instantiation. */
-   unsigned long rewrite_steps;  /* How many calls to TBTermReplace? */
-   VarSetStore_p freevarsets;    /* Associates a term (or Tformula)
-                                  * with the set of its free
-                                  * variables. Only initalized for
-                                  * specific operations and then reset
-                                  * again */
+                                    instantiation for each sort. */
    TermProperties garbage_state; /* For the mark-and sweep garbage
                                     collection. This is flipped at
                                     each sweep, and all new term cell
                                     get the new value, so that marking
                                     can be done by flipping in the
                                     term cell. */
-   struct gc_admin_cell *gc;     /* Higher level code can register
+   GCAdmin_p      gc;            /* Higher level code can register
                                   * garbage collection information
                                   * here. This is only a convenience
                                   * link, memory needs to be managed
                                   * elsewhere. */
-   PDArray_p     ext_index;      /* Associate _external_ abbreviations (=
+   PDArray_p      ext_index;     /* Associate _external_ abbreviations (=
                                     entry_no's with term nodes, necessary
                                     for parsing of term bank terms. For
                                     critical cases (full protocolls) this
-                                    is bound to be densly poulated -> we
-                                    use an array. Please note that term
-                                    replacing does not invalidate entries
-                                    in ext_index
-                                    (it would be pretty expensive in
-                                    terms of time and memory), so higher
-                                    layers have to take care of this if
-                                    they want to both access terms via
-                                    references and do replacing! */
+                                    is bound to be densely poulated -> we
+                                    use an array. */
    TermCellStoreCell term_store; /* Here are the terms */
 }TBCell, *TB_p;
+
+// functions from a term to a **SHARED** term
+typedef Term_p (*TermMapper)(TB_p, Term_p);
 
 
 
@@ -116,9 +111,10 @@ long    TBTermNodes(TB_p bank);
    (TERMCELL_DYN_MEM*(bank)->term_store.entries         \
     +(bank)->term_store.arg_count*TERMP_MEM)
 
-#define TBCellIdent(term) (TermIsVar(term)?(term)->f_code:term->entry_no)
+#define TBCellIdent(term) (TermIsFreeVar(term)?(term)->f_code:term->entry_no)
 
 #define TermIsTrueTerm(term) ((term)->f_code==SIG_TRUE_CODE)
+#define TermIsFalseTerm(term) ((term)->f_code==SIG_FALSE_CODE)
 
 #define TBTermIsSubterm(super, term) TermIsSubterm((super),(term),DEREF_NEVER)
 
@@ -129,19 +125,26 @@ long    TBTermNodes(TB_p bank);
 #define TBTermIsGround(t) TermCellQueryProp((t), TPIsGround)
 
 Term_p  TBInsert(TB_p bank, Term_p term, DerefType deref);
+Term_p  TBInsertIgnoreVar(TB_p bank, Term_p term, DerefType deref);
 Term_p  TBInsertNoProps(TB_p bank, Term_p term, DerefType deref);
+Term_p  TBInsertNoPropsCached(TB_p bank, Term_p term, DerefType deref);
 Term_p  TBInsertRepl(TB_p bank, Term_p term, DerefType deref, Term_p old, Term_p repl);
+Term_p  TBInsertReplPlain(TB_p bank, Term_p term, Term_p old, Term_p repl);
+Term_p  TBInsertInstantiatedDeref(TB_p bank, Term_p term, DerefType deref);
+Term_p  TBInsertInstantiatedFO(TB_p bank, Term_p term);
+Term_p  TBInsertInstantiatedHO(TB_p bank, Term_p term, bool follow);
 Term_p  TBInsertInstantiated(TB_p bank, Term_p term);
+
 
 Term_p  TBInsertOpt(TB_p bank, Term_p term, DerefType deref);
 Term_p  TBInsertDisjoint(TB_p bank, Term_p term);
 
 Term_p  TBTermTopInsert(TB_p bank, Term_p t);
 
-Term_p  TBAllocNewSkolem(TB_p bank, PStack_p variables, SortType sort);
+Term_p  TBAllocNewSkolem(TB_p bank, PStack_p variables, Type_p type);
 
 Term_p  TBFind(TB_p bank, Term_p term);
-Term_p  TBFindRec(TB_p bank, Term_p term);
+Term_p  TBFindRepr(TB_p bank, Term_p term);
 
 void    TBPrintBankInOrder(FILE* out, TB_p bank);
 void    TBPrintTermCompact(FILE* out, TB_p bank, Term_p term);
@@ -150,9 +153,10 @@ void    TBPrintTermCompact(FILE* out, TB_p bank, Term_p term);
 void    TBPrintTerm(FILE* out, TB_p bank, Term_p term, bool fullterms);
 void    TBPrintBankTerms(FILE* out, TB_p bank);
 Term_p  TBTermParseReal(Scanner_p in, TB_p bank, bool check_symb_prop);
+Term_p  TBTermParseSimple(Scanner_p in, TB_p bank);
+Term_p  ParseLet(Scanner_p in, TB_p bank);
+Term_p  ParseIte(Scanner_p in, TB_p bank);
 
-#define  TBTermParse(in, bank) TBTermParseReal((in),(bank), true)
-#define  TBRawTermParse(in, bank) TBTermParseReal((in),(bank), false)
 
 void    TBRefSetProp(TB_p bank, TermRef ref, TermProperties prop);
 void    TBRefDelProp(TB_p bank, TermRef ref, TermProperties prop);
@@ -167,16 +171,43 @@ Term_p  TBCreateConstTerm(TB_p bank, FunCode const);
 Term_p  TBCreateMinTerm(TB_p bank, FunCode min_const);
 
 long    TBTermCollectSubterms(Term_p term, PStack_p collector);
-Term_p  TBGetFirstConstTerm(TB_p bank, SortType sort);
-Term_p  TBGetFreqConstTerm(TB_p terms, SortType sort,
+Term_p  TBGetFirstConstTerm(TB_p bank, Type_p sort);
+Term_p  TBGetFreqConstTerm(TB_p terms, Type_p sort,
                            long* conj_dist_array,
                            long* dist_array, FunConstCmpFunType is_better);
+Term_p  TermMap(TB_p bank, Term_p t, TermMapper f);
+Term_p NormalizePatternAppVar(TB_p bank, Term_p s);
+#define MAYBE_NORMALIZE_APP_VAR(t) (TermIsTopLevelFreeVar(t) ? NormalizePatternAppVar(TermGetBank(t), t) : NULL)
+Term_p TermApplyArg(TypeBank_p tb, Term_p s, Term_p arg);
+
+
+#define TBGCRegisterFormulaSet(terms, set)   GCRegisterFormulaSet((terms)->gc,(set))
+#define TBGCRegisterClauseSet(terms, set)    GCRegisterClauseSet((terms)->gc,(set))
+#define TBGCDeregisterFormulaSet(terms, set) GCDeregisterFormulaSet((terms)->gc,(set))
+#define TBGCDeregisterClauseSet(terms, set)  GCDeregisterClauseSet((terms)->gc,(set))
 
 
 /*---------------------------------------------------------------------*/
 /*                Inline Functions                                     */
 /*---------------------------------------------------------------------*/
 
+static inline Term_p  TBTermParse(Scanner_p in, TB_p bank)
+{
+   return TBTermParseReal(in, bank, true);
+}
+
+static inline Term_p TBRawTermParse(Scanner_p in, TB_p bank)
+{
+   return TBTermParseReal(in, bank, false);
+
+}
+
+static inline Term_p TBRequestDBVar(TB_p bank, Type_p ty, int idx)
+{
+   Term_p dbvar = _RequestDBVar(bank->db_vars, ty, idx);
+   TermSetBank(dbvar, bank);
+   return dbvar;
+}
 
 #endif
 

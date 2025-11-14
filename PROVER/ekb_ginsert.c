@@ -1,26 +1,23 @@
 /*-----------------------------------------------------------------------
 
-File  : ekb_ginsert.c
+  File  : ekb_ginsert.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Generate new training examples from protocols and insert them into a
   knowledge base.
 
-Copyright 1998-2011 by the author.
+  Copyright 1998-2019 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Wed Jul 28 16:21:33 MET DST 1999
 
-<1> Wed Jul 28 16:21:33 MET DST 1999
-    New
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include <cio_commandline.h>
 #include <cio_fileops.h>
@@ -87,8 +84,9 @@ OptCell opts[] =
     NULL}
 };
 
-char* ex_name = NULL;
-char* kb_name = "E_KNOWLEDGE";
+char* ex_name    = NULL;
+char* kb_name    = "E_KNOWLEDGE";
+bool  app_encode = false;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -110,11 +108,11 @@ int main(int argc, char* argv[])
    ExampleSet_p    proof_examples;
    AnnoSet_p       clause_examples;
    TB_p            annoterms;
-   SortTable_p     sort_table;
+   TypeBank_p      typebank;
    Sig_p           reserved_symbols;
    Scanner_p       in;
    KBDesc_p        kb_desc;
-   char            defaultname[30];
+   char            defaultname[40];
    int             i;
    PCLProt_p       prot;
    long            proof_steps, neg_steps;
@@ -129,7 +127,7 @@ int main(int argc, char* argv[])
    ESignalSetup(SIGTERM);
    ESignalSetup(SIGINT);
 
-   sort_table = DefaultSortTableAlloc();
+   typebank = TypeBankAlloc();
 
    OutputLevel = 0;
    state = process_options(argc, argv);
@@ -147,18 +145,18 @@ int main(int argc, char* argv[])
    name = DStrAlloc();
 
    /* Step 1: Read existing files: problems and kb_description to find
-      out name ane parameters. */
+      out name and parameters. */
 
    proof_examples = ExampleSetAlloc();
    in = CreateScanner(StreamTypeFile,
-            KBFileName(name, kb_name, "problems"),
-            true, NULL);
+                      KBFileName(name, kb_name, "problems"),
+                      true, NULL, true);
    ExampleSetParse(in, proof_examples);
    DestroyScanner(in);
 
    in = CreateScanner(StreamTypeFile,
-            KBFileName(name, kb_name, "description"),
-            true, NULL);
+                      KBFileName(name, kb_name, "description"),
+                      true, NULL, true);
    kb_desc = KBDescParse(in);
    DestroyScanner(in);
 
@@ -169,7 +167,7 @@ int main(int argc, char* argv[])
    if(!ex_name)
    {
       sprintf(defaultname, "__problem__%ld",
-         proof_examples->count+1);
+              proof_examples->count+1);
       ex_name = defaultname;
    }
    if(ExampleSetFindName(proof_examples, ex_name))
@@ -208,7 +206,7 @@ int main(int argc, char* argv[])
    prot = PCLProtAlloc();
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL, true);
       ScannerSetFormat(in, TPTPFormat);
       PCLProtParse(in, prot);
       CheckInpTok(in, NoToken);
@@ -225,9 +223,9 @@ int main(int argc, char* argv[])
    neg_steps = proof_steps?kb_desc->neg_proportion*proof_steps:
       kb_desc->fail_neg_examples;
    PCLProtSelectExamples(prot, neg_steps);
-   fprintf(out, "# Axioms:\n");
+   fprintf(out, COMCHAR" Axioms:\n");
    PCLProtPrintPropClauses(out, prot, PCLIsInitial, lop_format);
-   fprintf(out, ".\n\n# Examples:\n");
+   fprintf(out, ".\n\n"COMCHAR" Examples:\n");
    PCLProtPrintExamples(out, prot);
    PCLProtFree(prot);
    OutClose(out);
@@ -237,17 +235,17 @@ int main(int argc, char* argv[])
 
    VERBOUT("Parsing data files\n");
 
-   reserved_symbols = SigAlloc(sort_table);
+   reserved_symbols = SigAlloc(typebank);
 
    in = CreateScanner(StreamTypeFile,
                       KBFileName(name, kb_name, "signature"),
-                      true, NULL);
+                      true, NULL, true);
    SigParse(in, reserved_symbols, true);
    DestroyScanner(in);
 
    in = CreateScanner(StreamTypeFile,
                       KBFileName(name, kb_name, "clausepatterns"),
-                      true, NULL);
+                      true, NULL, true);
 
    annoterms = TBAlloc(reserved_symbols);
    clause_examples = AnnoSetParse(in, annoterms, KB_ANNOTATION_NO);
@@ -258,10 +256,10 @@ int main(int argc, char* argv[])
 
    VERBOUT("Integrating new examples\n");
 
-   in = CreateScanner(StreamTypeFile, DStrView(store_file), true, NULL);
+   in = CreateScanner(StreamTypeFile, DStrView(store_file), true, NULL, true);
 
    KBParseExampleFile(in, ex_name, proof_examples, clause_examples,
-            reserved_symbols);
+                      reserved_symbols);
    DestroyScanner(in);
    DStrFree(store_file);
 
@@ -287,7 +285,7 @@ int main(int argc, char* argv[])
    SigFree(reserved_symbols);
    ExampleSetFree(proof_examples);
    CLStateFree(state);
-   SortTableFree(sort_table);
+   TypeBankFree(typebank);
    ExitIO();
 #ifdef CLB_MEMORY_DEBUG
    MemFlushFreeList();
@@ -325,23 +323,23 @@ CLState_p process_options(int argc, char* argv[])
       switch(handle->option_code)
       {
       case OPT_VERBOSE:
-       Verbose = CLStateGetIntArg(handle, arg);
-       break;
+            Verbose = CLStateGetIntArg(handle, arg);
+            break;
       case OPT_HELP:
-       print_help(stdout);
-       exit(NO_ERROR);
+            print_help(stdout);
+            exit(NO_ERROR);
       case OPT_VERSION:
-       printf("ekb_ginsert " VERSION "\n");
-       exit(NO_ERROR);
+            printf("ekb_ginsert " VERSION "\n");
+            exit(NO_ERROR);
       case OPT_KB:
-       kb_name = arg;
-       break;
+            kb_name = arg;
+            break;
       case OPT_NAME:
-       ex_name = arg;
-       break;
-     default:
-    assert(false);
-    break;
+            ex_name = arg;
+            break;
+      default:
+            assert(false);
+            break;
       }
    }
    return state;
@@ -358,45 +356,11 @@ Usage: ekb_ginsert [options] [name]\n\
 Generate a set of training examples from an E inference list (i.e. an\n\
 EPCL trace of a proof run) and insert it into a knowledge base.\n\n");
    PrintOptions(stdout, opts, "Options\n\n");
-   fprintf(out, "\n\
-Copyright (C) 1999-20012 by Stephan Schulz, " STS_MAIL "\n\
-\n\
-This program is a part of the support structure for the E equational\n\
-theorem prover. You can find the latest version of the E distribution\n\
-as well as additional information at\n\
-" E_URL "\
-\n\n\
-This program is free software; you can redistribute it and/or modify\n\
-it under the terms of the GNU General Public License as published by\n\
-the Free Software Foundation; either version 2 of the License, or\n\
-(at your option) any later version.\n\
-\n\
-This program is distributed in the hope that it will be useful,\n\
-but WITHOUT ANY WARRANTY; without even the implied warranty of\n\
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n\
-GNU General Public License for more details.\n\
-\n\
-You should have received a copy of the GNU General Public License\n\
-along with this program (it should be contained in the top level\n\
-directory of the distribution in the file COPYING); if not, write to\n\
-the Free Software Foundation, Inc., 59 Temple Place, Suite 330,\n\
-Boston, MA  02111-1307 USA\n\
-\n\
-The original copyright holder can be contacted as\n\
-\n\
-Stephan Schulz\n\
-Technische Universitaet Muenchen\n\
-Fakultaet fuer Informatik\n\
-Arcisstrasse 20\n\
-D-80290 Muenchen\n\
-Germany\n\
-");
-
+   fprintf(out, "\n\n" E_FOOTER);
 }
+
 
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

@@ -183,6 +183,10 @@ static LitSelNameFunAssocCell name_fun_assoc[] =
    {"SelectCQPrecWNTNp",                     SelectCQPrecWNTNp},
    {"SelectCQIPrecWNTNp",                    SelectCQIPrecWNTNp},
 
+   {"SelectMaxLComplexAvoidAppVar",          SelectMaxLComplexAvoidAppVar},
+   {"SelectMaxLComplexStronglyAvoidAppVar",  SelectMaxLComplexStronglyAvoidAppVar},
+   {"SelectMaxLComplexPreferAppVar",         SelectMaxLComplexPreferAppVar},
+
    {NULL, (LiteralSelectionFun)NULL}
 };
 
@@ -223,8 +227,8 @@ static Eqn_p find_maxlcomplex_literal(Clause_p clause)
    {
       if(EqnIsNegative(handle)&&
     EqnIsMaximal(handle) &&
-    TermIsVar(handle->lterm) &&
-    TermIsVar(handle->rterm))
+    TermIsFreeVar(handle->lterm) &&
+    TermIsFreeVar(handle->rterm))
       {
     selected = handle;
     break;
@@ -298,8 +302,8 @@ static Eqn_p find_lcomplex_literal(Clause_p clause)
    {
       if(EqnIsNegative(handle)&&
     !EqnIsMaximal(handle) &&
-    TermIsVar(handle->lterm) &&
-    TermIsVar(handle->rterm))
+    TermIsFreeVar(handle->lterm) &&
+    TermIsFreeVar(handle->rterm))
       {
     selected = handle;
     break;
@@ -678,6 +682,46 @@ static PDArray_p pos_pred_dist_array_compute(Clause_p clause)
 
 #define pred_dist_array_free(array) PDArrayFree(array)
 
+/*-----------------------------------------------------------------------
+//
+// Function: generic_app_var_sel()
+//
+//   Factors out computation needed for Avoid/PrefferAppVar family of
+//   functions.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+void generic_app_var_sel(OCB_p ocb, Clause_p clause, LitWeightFun* fun)
+{
+   long  lit_no;
+   PDArray_p pred_dist;
+
+   assert(ocb);
+   assert(clause);
+   assert(EqnListQueryPropNumber(clause->literals, EPIsSelected)==0);
+
+   if(clause->neg_lit_no==0)
+   {
+      return;
+   }
+   ClauseCondMarkMaximalTerms(ocb, clause);
+
+   lit_no = EqnListQueryPropNumber(clause->literals, EPIsMaximal);
+
+   if(lit_no <=1)
+   {
+      return;
+   }
+   pred_dist = pos_pred_dist_array_compute(clause);
+   generic_uniq_selection(ocb,clause,false, true,
+                           fun, pred_dist);
+   pred_dist_array_free(pred_dist);
+}
+
+
 
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
@@ -751,7 +795,7 @@ char* GetLitSelName(LiteralSelectionFun fun)
 // Function: LitSelAppendNames()
 //
 //   Append all valid literal selection function names
-//   (comma-seperated) to str.
+//   (comma-separated) to str.
 //
 // Global Variables: -
 //
@@ -1331,8 +1375,11 @@ void SelectDiffNegativeLiteral(OCB_p ocb, Clause_p clause)
       }
       handle = handle->next;
    }
-   assert(selected);
-   EqnSetProp(selected, EPIsSelected);
+
+   if(selected)
+   {
+      EqnSetProp(selected, EPIsSelected);
+   }
 }
 
 
@@ -2950,8 +2997,8 @@ void PSelectComplex(OCB_p ocb, Clause_p clause)
             weight = EqnStandardWeight(handle);
             if(weight < select_weight)
             {
-        select_weight = weight;
-        selected = handle;
+               select_weight = weight;
+               selected = handle;
             }
          }
          handle = handle->next;
@@ -3791,7 +3838,7 @@ void PSelectComplexExceptUniqMaxHorn(OCB_p ocb, Clause_p clause)
       ClauseCondMarkMaximalTerms(ocb, clause);
       if(EqnListQueryPropNumber(clause->literals, EPIsMaximal)==1)
       {
-    return;
+         return;
       }
    }
    PSelectComplex(ocb,clause);
@@ -4598,6 +4645,59 @@ static void maxlcomplexavoidpred_weight(LitEval_p lit, Clause_p clause,
          lit->w1+=1;
       }
       lit->w2 = -lit_sel_diff_weight(lit->literal);
+      if(EqnIsEquLit(lit->literal) || TermIsAnyVar(lit->literal->lterm) || TermIsPhonyApp(lit->literal->lterm))
+      {
+         lit->w3 = PDArrayElementInt(pd, 0);
+      }
+      else
+      {
+         lit->w3 = PDArrayElementInt(pd, lit->literal->lterm->f_code);
+      }
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: maxlcomplexavoidappvar_weight()
+//
+//   Initialize weights to mimic SelectMaxLComplexWeight(), but defer
+//   literals with applied variables, and put them right after pure vars
+//   and defer literals which occur often in pred_dist.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void maxlcomplexavoidappvar_weight(LitEval_p lit, Clause_p clause,
+                                        void *pred_dist)
+{
+   PDArray_p pd = pred_dist;
+
+   if(EqnIsNegative(lit->literal))
+   {
+      if(EqnIsMaximal(lit->literal))
+      {
+         lit->w1=0;
+      }
+      else
+      {
+         lit->w1=100;
+      }
+      if(!EqnIsPureVar(lit->literal))
+      {
+         lit->w1+=10;
+      }
+      if(!EqnIsGround(lit->literal))
+      {
+         lit->w1+=1;
+      }
+      if(EqnHasAppVar(lit->literal))
+      {
+         lit->w1+=20;
+      }
+      lit->w2 = -lit_sel_diff_weight(lit->literal);
       if(EqnIsEquLit(lit->literal))
       {
          lit->w3 = PDArrayElementInt(pd, 0);
@@ -4608,6 +4708,113 @@ static void maxlcomplexavoidpred_weight(LitEval_p lit, Clause_p clause,
       }
    }
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: maxlcomplexstronglyavoidappvar_weight()
+//
+//   Initialize weights to mimic SelectMaxLComplexWeight(), but defer
+//   literals with applied variables, and put them right after maximal lits
+//   and defer literals which occur often in pred_dist.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void maxlcomplexstronglyavoidappvar_weight(LitEval_p lit, Clause_p clause,
+                                        void *pred_dist)
+{
+   PDArray_p pd = pred_dist;
+
+   if(EqnIsNegative(lit->literal))
+   {
+      if(EqnIsMaximal(lit->literal))
+      {
+         lit->w1=0;
+      }
+      else
+      {
+         lit->w1=100;
+      }
+      if(!EqnIsPureVar(lit->literal))
+      {
+         lit->w1+=10;
+      }
+      if(!EqnIsGround(lit->literal))
+      {
+         lit->w1+=1;
+      }
+      if(EqnHasAppVar(lit->literal))
+      {
+         lit->w1+=200;
+      }
+      lit->w2 = -lit_sel_diff_weight(lit->literal);
+      if(EqnIsEquLit(lit->literal))
+      {
+         lit->w3 = PDArrayElementInt(pd, 0);
+      }
+      else
+      {
+         lit->w3 = PDArrayElementInt(pd, lit->literal->lterm->f_code);
+      }
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: maxlcomplexstronglypreferappvar_weight()
+//
+//   Initialize weights to mimic SelectMaxLComplexWeight(), but prefer
+//   literals with applied variables and
+//    defer literals which occur often in pred_dist.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void maxlcomplexstronglypreferappvar_weight(LitEval_p lit, Clause_p clause,
+                                                   void *pred_dist)
+{
+   PDArray_p pd = pred_dist;
+
+   if(EqnIsNegative(lit->literal))
+   {
+      if(EqnIsMaximal(lit->literal))
+      {
+         lit->w1=0;
+      }
+      else
+      {
+         lit->w1=100;
+      }
+      if(!EqnIsPureVar(lit->literal))
+      {
+         lit->w1+=10;
+      }
+      if(!EqnIsGround(lit->literal))
+      {
+         lit->w1+=1;
+      }
+      if(!EqnHasAppVar(lit->literal))
+      {
+         lit->w1+=200;
+      }
+      lit->w2 = -lit_sel_diff_weight(lit->literal);
+      if(EqnIsEquLit(lit->literal))
+      {
+         lit->w3 = PDArrayElementInt(pd, 0);
+      }
+      else
+      {
+         lit->w3 = PDArrayElementInt(pd, lit->literal->lterm->f_code);
+      }
+   }
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -4650,6 +4857,60 @@ void SelectMaxLComplexAvoidPosPred(OCB_p ocb, Clause_p clause)
    pred_dist_array_free(pred_dist);
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: SelectMaxLComplexAvoidAppVar()
+//
+//   As SelectMaxLComplex, but preferably select literals that do not
+//   have applied variables and the ones that do not
+//   share the predicate symbol with a positive literal.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SelectMaxLComplexAvoidAppVar(OCB_p ocb, Clause_p clause)
+{
+   generic_app_var_sel(ocb, clause, maxlcomplexavoidappvar_weight);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SelectMaxLComplexStronglyAvoidAppVar()
+//
+//   As above, but avoids app vars stronger (considers them even before
+//   maximality of literals).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SelectMaxLComplexStronglyAvoidAppVar(OCB_p ocb, Clause_p clause)
+{
+   generic_app_var_sel(ocb, clause, maxlcomplexstronglyavoidappvar_weight);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SelectMaxLComplexPreferAppVar()
+//
+//   As above, but prefers app vars (stronger than other conditions).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SelectMaxLComplexPreferAppVar(OCB_p ocb, Clause_p clause)
+{
+   generic_app_var_sel(ocb, clause, maxlcomplexstronglypreferappvar_weight);
+}
 
 
 /*-----------------------------------------------------------------------
@@ -4917,7 +5178,7 @@ void SelectComplexG(OCB_p ocb, Clause_p clause)
 
 /*-----------------------------------------------------------------------
 //
-// Function: complex_weight_ahp
+// Function: complex_weight_ahp()
 //
 //   Implement a weight function mimicking the old SelectComplex, but,
 //   other things being equal, avoid head predicate symbols.
@@ -5024,7 +5285,7 @@ void PSelectComplexAHP(OCB_p ocb, Clause_p clause)
 
 /*-----------------------------------------------------------------------
 //
-// Function: new_complex_notp_ahp
+// Function: new_complex_notp_ahp()
 //
 //   Implement a weight function mimicking the old SelectNewComplex,
 //   but, other things being equal, avoid head predicate symbols.
@@ -5068,7 +5329,7 @@ static void new_complex_notp_ahp(LitEval_p lit, Clause_p clause,
       }
    }
    lit->w3 = 0;
-   if(!TermIsVar(lit->literal->lterm))
+   if(!TermIsFreeVar(lit->literal->lterm))
    {
       lit->w3 = PDArrayElementInt(pd, lit->literal->lterm->f_code);
    }
@@ -5079,7 +5340,7 @@ static void new_complex_notp_ahp(LitEval_p lit, Clause_p clause,
 
 /*-----------------------------------------------------------------------
 //
-// Function: SelectNewComplexAHP
+// Function: SelectNewComplexAHP()
 //
 //   Mimic SelectNewComplex(),  but with the AHP property.
 //
@@ -5335,7 +5596,7 @@ static void new_complex_notp_ahp_ns(LitEval_p lit, Clause_p clause,
       }
    }
    lit->w3 = 0;
-   if(!TermIsVar(lit->literal->lterm))
+   if(!TermIsFreeVar(lit->literal->lterm))
    {
       lit->w3 = PDArrayElementInt(pd, lit->literal->lterm->f_code);
    }
@@ -5454,7 +5715,7 @@ static void select_cq_ar_eql_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = 1000000;
       lit->w2 = 0;
@@ -5499,7 +5760,7 @@ static void select_cq_ar_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -5543,7 +5804,7 @@ static void select_cq_iar_eql_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = 100000;
       lit->w2 = 0;
@@ -5588,7 +5849,7 @@ static void select_cq_iar_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -5635,7 +5896,7 @@ static void select_cq_ar_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -2;
       lit->w2 = l->lterm->f_code > 0
@@ -5683,7 +5944,7 @@ static void select_cq_iar_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
      lit->w1 = 2;
       lit->w2 = l->lterm->f_code > 0
@@ -5731,7 +5992,7 @@ static void select_cq_arnp_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -5783,7 +6044,7 @@ static void select_cq_iarnp_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -1000000;
       lit->w2 = 0;
@@ -5833,7 +6094,7 @@ static void select_grcq_ar_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -1000000;
       lit->w2 = 0;
@@ -5883,7 +6144,7 @@ static void select_cqgr_ar_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -1000000;
       lit->w2 = 0;
@@ -5932,7 +6193,7 @@ static void select_cq_arnt_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -5982,7 +6243,7 @@ static void select_cq_iarnt_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -6033,7 +6294,7 @@ static void select_cq_arntnp_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -6084,7 +6345,7 @@ static void select_cq_iarntnp_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -6134,7 +6395,7 @@ static void select_cq_arnxt_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -6185,7 +6446,7 @@ static void select_cq_iarnxt_eqf_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -100000;
       lit->w2 = 0;
@@ -6235,7 +6496,7 @@ static void select_cq_arntnp_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -2;
       lit->w2 = l->lterm->f_code > 0
@@ -6286,7 +6547,7 @@ static void select_cq_iarntnp_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = 2;
       lit->w2 = l->lterm->f_code > 0
@@ -6336,7 +6597,7 @@ static void select_cq_arnt_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -2;
       lit->w2 = l->lterm->f_code > 0
@@ -6386,7 +6647,7 @@ static void select_cq_iarnt_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = 2;
       lit->w2 = l->lterm->f_code > 0
@@ -6436,7 +6697,7 @@ static void select_cq_arnp_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = -2;
       lit->w2 = l->lterm->f_code > 0
@@ -6487,7 +6748,7 @@ static void select_cq_iarnp_weight(LitEval_p lit, Clause_p clause,
 {
    Eqn_p l = lit->literal;
 
-   if(EqnIsEquLit(l))
+   if(EqnIsEquLit(l) || TermIsFreeVar(l->lterm))
    {
       lit->w1 = 2;
       lit->w2 = l->lterm->f_code > 0
@@ -6659,7 +6920,7 @@ static void select_cq_precw_weight(LitEval_p lit, Clause_p clause,
    OCB_p ocb = (OCB_p)vocb;
    Eqn_p l   = lit->literal;
 
-   if(TermIsVar(l->lterm))
+   if(TermIsFreeVar(l->lterm))
    {
       lit->w1 = 0;
       lit->w2 = 0;
@@ -6705,7 +6966,7 @@ static void select_cq_iprecw_weight(LitEval_p lit, Clause_p clause,
    OCB_p ocb = (OCB_p)vocb;
    Eqn_p l   = lit->literal;
 
-   if(TermIsVar(l->lterm))
+   if(TermIsFreeVar(l->lterm))
    {
       lit->w1 = 0;
       lit->w2 = 0;
@@ -6752,7 +7013,7 @@ static void select_cq_precwntnp_weight(LitEval_p lit, Clause_p clause,
    OCB_p ocb = (OCB_p)vocb;
    Eqn_p l   = lit->literal;
 
-   if(TermIsVar(l->lterm))
+   if(TermIsFreeVar(l->lterm))
    {
       lit->w1 = 0;
       lit->w2 = 0;
@@ -6807,7 +7068,7 @@ static void select_cq_iprecwntnp_weight(LitEval_p lit, Clause_p clause,
    OCB_p ocb = (OCB_p)vocb;
    Eqn_p l   = lit->literal;
 
-   if(TermIsVar(l->lterm))
+   if(TermIsFreeVar(l->lterm))
    {
       lit->w1 = 0;
       lit->w2 = 0;
@@ -6847,12 +7108,3 @@ void SelectCQIPrecWNTNp(OCB_p ocb, Clause_p clause)
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-
-
-
-
-

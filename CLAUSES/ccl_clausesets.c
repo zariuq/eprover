@@ -54,6 +54,7 @@ static void print_var_pattern(FILE* out, char* symbol, int arity, char*
 {
    int i;
    char* prefix = "";
+   alt_var = !alt_var ? "" : alt_var; // silence compiler warning
 
    fprintf(out, "%s(", symbol);
 
@@ -380,11 +381,11 @@ void ClauseSetFree(ClauseSet_p junk)
    assert(junk);
 
    ClauseSetFreeClauses(junk);
-
    if(junk->demod_index)
    {
       PDTreeFree(junk->demod_index);
    }
+
    if(junk->fvindex)
    {
       FVIAnchorFree(junk->fvindex);
@@ -547,7 +548,11 @@ void ClauseSetPDTIndexedInsert(ClauseSet_p set, Clause_p newclause)
    pos->literal = newclause->literals;
    pos->side    = LeftSide;
    pos->pos     = NULL;
-   PDTreeInsert(set->demod_index, pos);
+   if(!PDTreeInsert(set->demod_index, pos))
+   {
+      // not inserted
+      ClausePosCellFree(pos);
+   }
    if(!EqnIsOriented(newclause->literals))
    {
       pos          = ClausePosCellAlloc();
@@ -555,7 +560,11 @@ void ClauseSetPDTIndexedInsert(ClauseSet_p set, Clause_p newclause)
       pos->literal = newclause->literals;
       pos->side    = RightSide;
       pos->pos     = NULL;
-      PDTreeInsert(set->demod_index, pos);
+      if(!PDTreeInsert(set->demod_index, pos))
+      {
+         // not inserted
+         ClausePosCellFree(pos);
+      }
    }
    ClauseSetProp(newclause, CPIsDIndexed);
 }
@@ -993,10 +1002,10 @@ long ClauseSetMarkCopies(ClauseSet_p set)
       if((exists = PTreeObjStore(&store, handle,
                                  ClauseCompareFun)))
       {
-         if(!ClauseParentsAreSubset(exists, handle))
-         {
-            ClauseDetachParents(exists);
-         }
+         //if(!ClauseParentsAreSubset(exists, handle))
+         //{
+         //ClauseDetachParents(exists);
+         //}
          ClauseSetProp(handle, CPDeleteClause);
          res++;
       }
@@ -1005,6 +1014,8 @@ long ClauseSetMarkCopies(ClauseSet_p set)
 
    return res;
 }
+
+
 
 
 
@@ -1038,8 +1049,6 @@ long ClauseSetDeleteMarkedEntries(ClauseSet_p set)
       if(ClauseQueryProp(clause, CPDeleteClause))
       {
          deleted++;
-         ClauseDetachParents(clause); /* If no parents, nothing should
-                                         happen! */
          ClauseSetDeleteEntry(clause);
       }
    }
@@ -1111,6 +1120,8 @@ long ClauseSetDeleteNonUnits(ClauseSet_p set)
 }
 
 
+
+
 /*-----------------------------------------------------------------------
 //
 // Function: ClauseSetGetTermNodes()
@@ -1132,7 +1143,7 @@ long ClauseSetGetTermNodes(ClauseSet_p set)
    for(handle = set->anchor->succ; handle != set->anchor; handle =
           handle->succ)
    {
-      res += ClauseWeight(handle, 1, 1, 1, 1, 1, true);
+      res += ClauseWeight(handle, 1, 1, 1, 1, 1, 1, true);
    }
    return res;
 }
@@ -1477,7 +1488,6 @@ long ClauseSetFilterTrivial(ClauseSet_p set)
 
       if(ClauseIsTrivial(handle))
       {
-         ClauseDetachParents(handle);
          ClauseSetDeleteEntry(handle);
          count++;
       }
@@ -1517,7 +1527,6 @@ long ClauseSetFilterTautologies(ClauseSet_p set, TB_p work_bank)
 
       if(ClauseIsTautology(work_bank, handle))
       {
-         ClauseDetachParents(handle);
          ClauseSetDeleteEntry(handle);
          count++;
       }
@@ -1604,7 +1613,7 @@ ClausePos_p ClauseSetFindEqDefinition(ClauseSet_p set, int min_arity,
    }
    /* if(res)
       {
-      printf("# EqDef found: ");
+      printf(COMCHAR" EqDef found: ");
       ClausePrint(stdout, res->clause, true);
       printf(" Side %d\n", res->side);
       } */
@@ -1746,13 +1755,21 @@ bool PDTreeVerifyIndex(PDTree_p tree, ClauseSet_p demods)
             }
          }
          IntMapIterFree(iter);
-         for(i=1; i<=handle->max_var; i++)
+
+         PStack_p map_iter = PStackAlloc();
+          map_iter = PObjMapTraverseInit(handle->v_alternatives, map_iter);
+         while((handle = PObjMapTraverseNext(map_iter, NULL)))
          {
-            if(PDArrayElementP(handle->v_alternatives, i))
-            {
-               PStackPushP(stack, PDArrayElementP(handle->v_alternatives, i));
-            }
+            PStackPushP(stack, handle);
          }
+         PObjMapTraverseExit(map_iter);
+         map_iter = PObjMapTraverseInit(handle->db_alternatives, map_iter);
+         while((handle = PObjMapTraverseNext(map_iter, NULL)))
+         {
+            PStackPushP(stack, handle);
+         }
+         PObjMapTraverseExit(map_iter);
+         PStackFree(map_iter);
       }
       else
       {
@@ -1763,22 +1780,14 @@ bool PDTreeVerifyIndex(PDTree_p tree, ClauseSet_p demods)
             if(!ClauseSetFind(demods, pos->clause))
             {
                res = false;
+               /* TODO: In HO it is possible that a clause will
+                  not be indexed */
                /* printf("Fehler: %d\n", (int)pos->clause);
                   ClausePrint(stdout, pos->clause, true);
                   printf("\n"); */
             }
          }
          PTreeTraverseExit(trav);
-         iter = IntMapIterAlloc(handle->f_alternatives, 0, LONG_MAX);
-         while((handle = IntMapIterNext(iter, &i)))
-         {
-            assert(!handle);
-         }
-         IntMapIterFree(iter);
-         for(i=0; i<handle->max_var; i++)
-         {
-            assert(!PDArrayElementP(handle->v_alternatives, i));
-         }
       }
    }
    PStackFree(stack);
@@ -1886,6 +1895,29 @@ void ClauseSetAddSymbolDistribution(ClauseSet_p set, long *dist_array)
    }
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseSetAddTypeDistribution()
+//
+//   Count the occurrences of types of function symbols in set.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void ClauseSetAddTypeDistribution(ClauseSet_p set, long *type_array)
+{
+   Clause_p handle;
+
+   for(handle = set->anchor->succ; handle!=set->anchor; handle =
+          handle->succ)
+   {
+      ClauseAddTypeDistribution(handle, type_array);
+   }
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -1907,6 +1939,33 @@ void ClauseSetAddConjSymbolDistribution(ClauseSet_p set, long *dist_array)
           handle->succ)
    {
       if(ClauseIsConjecture(handle))
+      {
+         ClauseAddSymbolDistribution(handle, dist_array);
+      }
+   }
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseSetAddAxiomSymbolDistribution()
+//
+//   Count the occurrences of function symbols in non-conjectures in set.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void ClauseSetAddAxiomSymbolDistribution(ClauseSet_p set, long *dist_array)
+{
+   Clause_p handle;
+
+   for(handle = set->anchor->succ; handle!=set->anchor; handle =
+          handle->succ)
+   {
+      if(!ClauseIsConjecture(handle))
       {
          ClauseAddSymbolDistribution(handle, dist_array);
       }
@@ -2282,10 +2341,10 @@ void ClauseSetDerivationStackStatistics(ClauseSet_p set)
    }
    for(i=0; i<PDArraySize(dist); i++)
    {
-      printf("# %5ld: %6ld\n", i, PDArrayElementInt(dist,i));
+      printf(COMCHAR" %5ld: %6ld\n", i, PDArrayElementInt(dist,i));
       sum += PDArrayElementInt(dist,i)*i;
    }
-   printf("# Average over %ld clauses: %f\n",
+   printf(COMCHAR" Average over %ld clauses: %f\n",
           ClauseSetCardinality(set),
           sum/ClauseSetCardinality(set));
    PDArrayFree(dist);
@@ -2375,6 +2434,38 @@ long ClauseSetCountConjectures(ClauseSet_p set, long* hypos)
    return ret;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseConjectureOrder()
+//
+//   Return the maximal order of the symbols that appear in the conjecture.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+int ClauseConjectureOrder(ClauseSet_p set)
+{
+   int ord = 0;
+   Clause_p handle;
+
+   for(handle = set->anchor->succ;
+       handle != set->anchor;
+       handle = handle->succ)
+   {
+      for(Eqn_p lit = handle->literals; lit; lit = lit->next)
+      {
+         Sig_p sig = lit->bank->sig;
+         ord = MAX(ord, MAX(TermComputeOrder(sig, lit->lterm),
+                            TermComputeOrder(sig, lit->rterm)));
+      }
+
+   }
+   return ord;
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -2400,7 +2491,6 @@ bool ClauseSetIsUntyped(ClauseSet_p set)
    }
    return true;
 }
-
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */

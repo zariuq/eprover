@@ -29,6 +29,8 @@
 #include <ccl_def_handling.h>
 #include <ccl_garbage_coll.h>
 #include <ccl_global_indices.h>
+#include <ccl_rewrite.h>
+#include <picosat.h>
 
 /*---------------------------------------------------------------------*/
 /*                    Data type declarations                           */
@@ -38,13 +40,13 @@
 
 typedef struct proofstatecell
 {
-   SortTable_p   sort_table;
+   TypeBank_p    type_bank;
    Sig_p         signature;
    long          original_symbols;
    TB_p          terms;
    TB_p          tmp_terms;
+   IntMap_p      choice_opcodes;
    VarBank_p     freshvars;
-   GCAdmin_p     gc_terms;
    FormulaSet_p  f_ax_archive;
    FormulaSet_p  f_axioms;
    ClauseSet_p   axioms;
@@ -86,15 +88,36 @@ typedef struct proofstatecell
    unsigned long backward_subsumed_count;
    unsigned long backward_rewritten_count;
    unsigned long backward_rewritten_lit_count;
+   unsigned long rw_count;
    unsigned long generated_count;
+   unsigned long aggressive_forward_subsumed_count;
    unsigned long generated_lit_count;
    unsigned long non_trivial_generated_count;
    unsigned long context_sr_count;
    unsigned long paramod_count;
    unsigned long factor_count;
+   unsigned long neg_ext_count;
    unsigned long resolv_count;
+   unsigned long disequ_deco_count;
    unsigned long satcheck_count;
    unsigned long satcheck_success;
+   unsigned long satcheck_satisfiable;
+   unsigned long satcheck_full_size; // Number of prop. clauses
+   unsigned long satcheck_actual_size; // ...after purity reduction
+   unsigned long satcheck_core_size; // ...in unsat core (if any)
+   double        satcheck_preproc_time;
+   double        satcheck_encoding_time;
+   double        satcheck_solver_time;
+   /* Times for the final successful run (if any) */
+   double        satcheck_preproc_stime;
+   double        satcheck_encoding_stime;
+   double        satcheck_solver_stime;
+   unsigned long filter_orphans_base;  /* Number of back-simplified
+                                          clauses at last orphan
+                                          filtering */
+   unsigned long long forward_contract_base; /* Number of processed
+                                                clauses at last
+                                                forward-contraction */
 
    /* The following are only set by ProofStateAnalyse() after
       DerivationCompute() at the end of the proof search. */
@@ -144,6 +167,9 @@ void ProofStateInitWatchlistDir(ProofState_p state,
 
 void         ProofStateResetClauseSets(ProofState_p state, bool term_gc);
 void         ProofStateFree(ProofState_p junk);
+
+long         ProofStateProcessDistinct(ProofState_p state);
+
 //void         ProofStateGCMarkTerms(ProofState_p state);
 //long         ProofStateGCSweepTerms(ProofState_p state);
 
@@ -188,6 +214,7 @@ void ProofStatePropDocQuote(FILE* out, int level,
 #define WATCHLIST_INLINE_QSTRING "'" WATCHLIST_INLINE_STRING "'"
 extern char* UseInlinedWatchList;
 
+void ProofStateResetSATSolver(ProofState_p state);
 
 #endif
 

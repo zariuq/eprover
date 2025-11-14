@@ -49,16 +49,21 @@ typedef PStack_p   Subst_p;
 #define SubstDeleteSkolem(junk) SubstBacktrackSkolem(junk);SubstFree(junk)
 #define SubstIsEmpty(subst) PStackEmpty(subst)
 
-static __inline__ PStackPointer SubstAddBinding(Subst_p subst, Term_p var, Term_p bind);
+static inline PStackPointer SubstAddBinding(Subst_p subst, Term_p var, Term_p bind);
 bool          SubstBacktrackSingle(Subst_p subst);
 int           SubstBacktrackToPos(Subst_p subst, PStackPointer pos);
 int           SubstBacktrack(Subst_p subst);
 
-PStackPointer SubstNormTerm(Term_p term, Subst_p subst, VarBank_p vars);
+PStackPointer SubstNormTerm(Term_p term, Subst_p subst, VarBank_p vars, Sig_p sig);
 
 bool          SubstBindingPrint(FILE* out, Term_p var, Sig_p sig, DerefType deref);
 long          SubstPrint(FILE* out, Subst_p subst, Sig_p sig, DerefType deref);
 bool          SubstIsRenaming(Subst_p subt);
+bool          SubstHasHOBinding(Subst_p subt);
+
+PStackPointer SubstBindAppVar(Subst_p subst, Term_p var,
+                              Term_p term, int up_to,
+                              TB_p bank);
 
 void          SubstBacktrackSkolem(Subst_p subst);
 void          SubstSkolemizeTerm(Term_p term, Subst_p subst, Sig_p sig);
@@ -88,14 +93,15 @@ PStackPointer SubstAddBinding(Subst_p subst, Term_p var, Term_p bind)
    assert(subst);
    assert(var);
    assert(bind);
-   assert(TermIsVar(var));
+   assert(TermIsFreeVar(var));
    assert(!(var->binding));
-   assert(!TermCellQueryProp(bind, TPPredPos));
-   assert(var->sort != STNoSort);
-   assert(bind->sort != STNoSort);
-   assert(var->sort == bind->sort);
+   //assert(problemType == PROBLEM_HO || !TermCellQueryProp(bind, TPPredPos)
+   //      || bind->f_code == SIG_TRUE_CODE || bind->f_code == SIG_FALSE_CODE); // Skolem symbols also
+   assert(var->type);
+   assert(bind->type);
+   assert(var->type == bind->type);
 
-   /* printf("# %ld <- %ld \n", var->f_code, bind->f_code); */
+   /* printf(COMCHAR" %ld <- %ld \n", var->f_code, bind->f_code); */
    var->binding = bind;
    PStackPushP(subst, var);
 

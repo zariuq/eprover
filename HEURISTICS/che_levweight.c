@@ -1,22 +1,50 @@
 /*-----------------------------------------------------------------------
 
-File  : che_levweight.c
+  File  : che_levweight.c
 
-Author: could be anyone
+  Author: Stephan Schulz, yan
 
-Contents
+  Contents
  
-  Auto generated. Your comment goes here ;-).
+  Iplementation of conjecture Levenstein distance weight (Lev) 
+  from [CICM'16/Sec.3].
+  
+  Syntax
+   
+  ConjectureLevDistanceWeight(
+   prio,      // priority function
+   varnorm,   // variable normalization:
+              // 0: universal variable, 
+              // 1: alhpa normalization
+   relterm,   // related terms: 
+              // 0: conjecture terms, 
+              // 1: conjecture subterms, 
+              // 2: conjecture subterms and top-level generalizations,
+              // 3: conjecture subterms and subterm generalizations. 
+   insert,    // insert cost (int)
+   delete,    // delete cost (int)
+   change,    // change cost (int)
+   ext_style, // term extension style:
+              // 0: apply to literals and sum
+              // 1: apply to all subterms and sum
+              // 2: take the max of all subterms
+   maxtm,     // maximal term multiplier (float)
+   maxlm,     // maximal literal multiplier (float)
+   poslm)     // positive literal multiplier (float)
 
-  Copyright 2016 by the author.
-  This code is released under the GNU General Public Licence.
-  See the file COPYING in the main directory for details.
+  References
+
+  [CICM'16]: Jan Jakubův and Josef Urban: "Extending E Prover with 
+    Similarity Based Clause Selection Strategies", CICM, 2016.
+    https://doi.org/10.1007/978-3-319-42547-4_11
+
+  Copyright 1998-2018 by the author.
+  This code is released under the GNU General Public Licence and
+  the GNU Lesser General Public License.
+  See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Tue Mar  8 22:40:31 CET 2016
-    New
+  Created: Wed Nov  7 21:37:27 CET 2018
 
 -----------------------------------------------------------------------*/
 
@@ -85,7 +113,7 @@ static void lev_insert_subterms(
    while (!PStackEmpty(stack))
    {
       subterm = PStackPopP(stack);
-      if(TermIsVar(subterm)) {
+      if(TermIsFreeVar(subterm)) {
          continue;
       }
       lev_insert_term(codes,subterm,vars,var_norm);
@@ -142,25 +170,28 @@ static void lev_init(LevWeightParam_p data)
    Clause_p anchor;
    Eqn_p lit;
 
-   if (data->codes) {
+   if (data->codes) 
+   {
       return;
    }
 
    data->codes = PStackAlloc();
-   data->vars = VarBankAlloc(SortTableAlloc());
+   data->vars = VarBankAlloc(data->proofstate->signature->type_bank);
    
    // for each axiom ...
    anchor = data->proofstate->axioms->anchor;
    for (clause=anchor->succ; clause!=anchor; clause=clause->succ)
    {
-      if(ClauseQueryTPTPType(clause)!=CPTypeNegConjecture) {
+      if(ClauseQueryTPTPType(clause) != CPTypeNegConjecture) 
+      {
          continue;
       }
       
       // for each literal of a negated conjecture ...
       for (lit=clause->literals; lit; lit=lit->next)
       {
-         switch (data->rel_terms) {
+         switch (data->rel_terms) 
+         {
          case RTSConjectureTerms:
             lev_insert_term(
                data->codes,lit->lterm,data->vars,data->var_norm);
@@ -262,6 +293,18 @@ static double lev_term_weight(Term_p term, LevWeightParam_p data)
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------
+//
+// Function: LevWeightParamAlloc()
+//
+//   Allocate new parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 LevWeightParam_p LevWeightParamAlloc(void)
 {
    LevWeightParam_p res = LevWeightParamCellAlloc();
@@ -272,13 +315,26 @@ LevWeightParam_p LevWeightParamAlloc(void)
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: LevWeightParamFree()
+//
+//   Free the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 void LevWeightParamFree(LevWeightParam_p junk)
 {
    PStack_p code;
 
    if (junk->codes) 
    {
-      while (!PStackEmpty(junk->codes)) {
+      while (!PStackEmpty(junk->codes)) 
+      {
          code = PStackPopP(junk->codes);
          PStackFree(code);
       }
@@ -293,6 +349,18 @@ void LevWeightParamFree(LevWeightParam_p junk)
    LevWeightParamCellFree(junk);
 }
  
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureLevDistanceWeightParse()
+//
+//   Parse parameters from a scanner.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureLevDistanceWeightParse(
    Scanner_p in,  
    OCB_p ocb, 
@@ -345,6 +413,18 @@ WFCB_p ConjectureLevDistanceWeightParse(
       pos_multiplier);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureLevDistanceWeightInit()
+//
+//   Initialize parameters cell and create WFCB.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureLevDistanceWeightInit(
    ClausePrioFun prio_fun, 
    OCB_p ocb,
@@ -384,30 +464,49 @@ WFCB_p ConjectureLevDistanceWeightInit(
       data);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureLevDistanceWeightCompute()
+//
+//   Compute the clause weight.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 double ConjectureLevDistanceWeightCompute(void* data, Clause_p clause)
 {
    double res;
    LevWeightParam_p local;
-   
+
    local = data;
    local->init_fun(data);
 
    ClauseCondMarkMaximalTerms(local->ocb, clause);
    res = ClauseTermExtWeight(clause, local->twe);
 
-#ifdef DEBUG_TERMWEIGHTS
-   fprintf(GlobalOut, "=%.2f: ", res);
-   ClausePrint(GlobalOut, clause, true);
-   fprintf(GlobalOut, "\n");
-#endif
-
    return res;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureLevDistanceWeightExit()
+//
+//   Clean up the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
 void ConjectureLevDistanceWeightExit(void* data)
 {
    LevWeightParam_p junk = data;
    
+   TermWeightExtensionFree(junk->twe);
    LevWeightParamFree(junk);
 }
 

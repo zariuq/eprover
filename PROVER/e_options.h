@@ -26,9 +26,9 @@ Changes
 /*                    Data type declarations                           */
 /*---------------------------------------------------------------------*/
 
-#ifndef E_OPTIONS
+#ifndef E_OPTIONS_GUARD
 
-#define E_OPTIONS
+#define E_OPTIONS_GUARD
 
 
 typedef enum
@@ -43,6 +43,8 @@ typedef enum
    OPT_PRINT_SATURATED,
    OPT_PRINT_SAT_INFO,
    OPT_FILTER_SATURATED,
+   OPT_SYNTAX_ONLY,
+   OPT_PRINT_FORMULAS,
    OPT_PRUNE_ONLY,
    OPT_CNF_ONLY,
    OPT_PRINT_PID,
@@ -51,6 +53,7 @@ typedef enum
    OPT_SILENT,
    OPT_OUTPUTLEVEL,
    OPT_PROOF_OBJECT,
+   OPT_PROOF_STATS,
    OPT_PROOF_GRAPH,
    OPT_FULL_DERIV,
    OPT_FORCE_DERIV,
@@ -63,6 +66,9 @@ typedef enum
    OPT_CPU_LIMIT,
    OPT_SOFTCPU_LIMIT,
    OPT_RUSAGE_INFO,
+   OPT_SELECT_STRATEGY,
+   OPT_PRINT_STRATEGY,
+   OPT_PARSE_STRATEGY,
    OPT_STEP_LIMIT,
    OPT_PROC_LIMIT,
    OPT_UNPROC_LIMIT,
@@ -82,15 +88,15 @@ typedef enum
    OPT_TSTP_PRINT,
    OPT_TSTP_FORMAT,
    OPT_AUTO,
-   OPT_SATAUTO,
-   OPT_AUTODEV,
-   OPT_SATAUTODEV,
    OPT_AUTO_SCHED,
+   OPT_FORCE_PREPROC_SCHED,
    OPT_SATAUTO_SCHED,
    OPT_NO_PREPROCESSING,
    OPT_EQ_UNFOLD_LIMIT,
    OPT_EQ_UNFOLD_MAXCLAUSES,
    OPT_NO_EQ_UNFOLD,
+   OPT_INTRO_GOAL_DEFS,
+   OPT_FINE_GOAL_DEFS,
    OPT_SINE,
    OPT_REL_PRUNE_LEVEL,
    OPT_PRESAT_SIMPLIY,
@@ -110,9 +116,8 @@ typedef enum
    OPT_ALL_LITSEL_MAX,
    OPT_WEIGHT_LITSEL_MIN,
    OPT_PREFER_INITIAL_CLAUSES,
-   OPT_FILTER_LIMIT,
-   OPT_FILTER_COPIES_LIMIT,
-   OPT_REWEIGHT_LIMIT,
+   OPT_FILTER_ORPHANS_LIMIT,
+   OPT_FORWARD_CONTRACT_LIMIT,
    OPT_DELETE_BAD_LIMIT,
    OPT_ASSUME_COMPLETENESS,
    OPT_ASSUME_INCOMPLETENESS,
@@ -123,18 +128,28 @@ typedef enum
    OPT_NO_GC_FORWARD_SIMPL,
    OPT_USE_SIM_PARAMOD,
    OPT_USE_ORIENTED_SIM_PARAMOD,
+   OPT_USE_SUPERSIM_PARAMOD,
+   OPT_USE_ORIENTED_SUPERSIM_PARAMOD,
    OPT_SPLIT_TYPES,
    OPT_SPLIT_HOW,
    OPT_SPLIT_AGGRESSIVE,
    OPT_SPLIT_REUSE_DEFS,
+   OPT_DISEQ_DECOMPOSITION,
+   OPT_DISEQ_DECOMP_MAXARITY,
    OPT_ORDERING,
    OPT_TO_WEIGHTGEN,
    OPT_TO_WEIGHTS,
    OPT_TO_PRECGEN,
+   OPT_TO_CONJONLY_PREC,
+   OPT_TO_CONJAXIOM_PREC,
+   OPT_TO_AXIOMONLY_PREC,
+   OPT_TO_SKOLEM_PREC,
+   OPT_TO_DEFPRED_PREC,
    OPT_TO_CONSTWEIGHT,
    OPT_TO_PRECEDENCE,
    OPT_TO_LPO_RECLIMIT,
    OPT_TO_RESTRICT_LIT_CMPS,
+   OPT_TO_LIT_CMP,
    OPT_TPTP_SOS,
    OPT_ER_DESTRUCTIVE,
    OPT_ER_STRONG_DESTRUCTIVE,
@@ -144,17 +159,21 @@ typedef enum
    OPT_BACKWARD_CSR,
    OPT_RULES_GENERAL,
    OPT_FORWARD_DEMOD,
+   OPT_DEMOD_LAMBDA,
    OPT_STRONG_RHS_INSTANCE,
    OPT_STRONGSUBSUMPTION,
    OPT_SAT_STEP_INTERVAL,
    OPT_SAT_SIZE_INTERVAL,
+   OPT_SAT_TTINSERT_INTERVAL,
    OPT_SATCHECK,
    OPT_SAT_NORMCONST,
    OPT_SAT_NORMALIZE,
+   OPT_SAT_DEC_LIMIT,
    OPT_WATCHLIST,
    OPT_WATCHLIST_DIR,
    OPT_STATIC_WATCHLIST,
    OPT_WATCHLIST_NO_SIMPLIFY,
+   OPT_FW_SUMBSUMPTION_AGGRESSIVE,
    OPT_NO_INDEXED_SUBSUMPTION,
    OPT_FVINDEX_STYLE,
    OPT_FVINDEX_FEATURETYPES,
@@ -174,10 +193,50 @@ typedef enum
    OPT_HEURISTIC,
    OPT_FREE_NUMBERS,
    OPT_FREE_OBJECTS,
-   OPT_DEF_CNF_OLD,
    OPT_DEF_CNF,
+   OPT_FOOL_UNROLL,
    OPT_MINISCOPE_LIMIT,
    OPT_PRINT_TYPES,
+   OPT_APP_ENCODE,
+   OPT_ARG_CONG,
+   OPT_NEG_EXT,
+   OPT_POS_EXT,
+   OPT_EXT_SUP,
+   OPT_INVERSE_RECOGNITION,
+   OPT_REPLACE_INJ_DEFS,
+   OPT_BCE,
+   OPT_BCE_MAX_OCCS,
+   OPT_PRED_ELIM,
+   OPT_PRED_ELIM_GATES,
+   OPT_PRED_ELIM_FORCE_MU_DECREASE,
+   OPT_PRED_ELIM_IGNORE_CONJ_SYMS,
+   OPT_PRED_ELIM_MAX_OCCS,
+   OPT_PRED_ELIM_TOLERANCE,
+   OPT_LIFT_LAMBDAS,
+   OPT_ETA_NORMALIZE,
+   OPT_HO_ORDER_KIND,
+   OPT_LAMBDA_TO_FORALL,
+   OPT_LAM_WEIGHT,
+   OPT_DB_WEIGHT,
+   OPT_ELIM_LEIBNIZ,
+   OPT_UNROLL_FORMULAS_ONLY,
+   OPT_PRIM_ENUM_KIND,
+   OPT_PRIM_ENUM_MAX_DEPTH,
+   OPT_CHOICE_INST,
+   OPT_LOCAL_RW,
+   OPT_PRUNE_ARGS,
+   OPT_FUNC_PROJ_IMIT,
+   OPT_IMIT_LIMIT,
+   OPT_IDENT_LIMIT,
+   OPT_ELIM_LIMIT,
+   OPT_UNIF_MODE,
+   OPT_PATTERN_ORACLE,
+   OPT_FIXPOINT_ORACLE,
+   OPT_MAX_UNIFIERS,
+   OPT_MAX_UNIF_STEPS,
+   OPT_CNF_TIMEOUT_PORTION,
+   OPT_PREINSTANTIATE_INDUCTION,
+   OPT_SERIALIZE_SCHEDULE,
    OPT_DUMMY
 }OptionCodes;
 
@@ -235,22 +294,32 @@ OptCell opts[] =
     'p', "proof-object",
     OptArg, "1",
     "Generate (and print, in case of success) an internal proof object. "
-    "Level 0 will not build a proof object, level 1 will build a "
+    "Level 0 will not print a proof object, level 1 will build a"
     "simple, compact proof object that only contains inference rules "
     "and dependencies, level 2 will build a proof object where "
     "inferences are unambiguously described by giving inference "
     "positions, and level 3 will expand this to a proof object where "
     "all intermediate results are explicit. This feature is under "
-    "development, so far only level 0 and 1 are operational."},
+    "development, so far only level 0 and 1 are operational. "
+    "The proof object will be provided in TPTP-3 or PCL "
+    "syntax, depending on input format and explicit settings. The "
+    "--proof-graph option will suppress normal output of the proof "
+    "object in favour of a graphial representation."},
 
    {OPT_PROOF_GRAPH,
     '\0', "proof-graph",
     OptArg, "3",
     "Generate (and print, in case of success) an internal proof object "
     "in the form of a GraphViz dot graph. The optional argument can be 1 "
-    "(nodes are labelled with just name of the clause), 2 (nodes are "
-    "labelled with just the TPTP clause/formula) or 3  (nodes "
+    "(nodes are labelled with just the name of the clause/formula), "
+    "2 (nodes are "
+    "labelled with the TPTP clause/formula) or 3  (nodes "
     "also labelled with source/inference record."},
+
+   {OPT_PROOF_STATS,
+    '\0', "proof-statistics",
+    NoArg, NULL,
+    "Print various statistics of the proof object."},
 
    {OPT_FULL_DERIV,
     'd', "full-deriv",
@@ -264,7 +333,7 @@ OptCell opts[] =
     "Force output of the derivation even in cases where the prover "
     "terminates in an indeterminate state. By default, the deriviation "
     "of all processed clauses is included in the derivation object. "
-    "With value 2, derivation of all clauses will be printed"},
+    "With argument 2, the derivation of all clauses will be printed."},
 
    {OPT_RECORD_GIVEN_CLAUSES,
     '\0', "record-gcs",
@@ -279,7 +348,7 @@ OptCell opts[] =
     OptArg, "1",
     "Generate and process training examples from the proof search object."
     " Implies --record-gcs. The argument is a binary or of the desired "
-    "processig. Bit zero prints positive exampels. Bit 1 prints negative "
+    "processing. Bit zero prints positive exampels. Bit 1 prints negative "
     "examples. Additional selectors will be added later."},
 
    {OPT_PCL_COMPRESSED,
@@ -304,7 +373,7 @@ OptCell opts[] =
    {OPT_PRINT_STATISTICS,
     '\0', "print-statistics",
     NoArg, NULL,
-    "Print the inference statistics (only relevant for output level 0, "
+    "Print the inference statistics (only relevant for output level <=1, "
     "otherwise they are printed automatically."},
 
    {OPT_EXPENSIVE_DETAILS,
@@ -312,7 +381,7 @@ OptCell opts[] =
     NoArg, NULL,
     "Print data about the proof state that is potentially expensive "
     "to collect. Includes number of term cells and number of "
-    "rewrite steps."},
+    "rewrite steps. This implies the previous option."},
 
    {OPT_PRINT_SATURATED,
     'S', "print-saturated",
@@ -349,6 +418,17 @@ OptCell opts[] =
     " full rewriting, respectively), and 'N', 'R' and 'F' (as their"
     " lower case counterparts, but with non-unit-subsumption enabled"
     " as well)."},
+
+   {OPT_SYNTAX_ONLY,
+    '\0', "syntax-only",
+    NoArg, NULL,
+    "Stop after parsing, i.e. only check if the input can be parsed "
+    "correcly."},
+   {OPT_PRINT_FORMULAS,
+    '\0', "print-formulas",
+    NoArg, NULL,
+    "If the syntax checks out, print back an include-expanded all "
+    "formula-version of the peoblem, then terminate."},
 
    {OPT_PRUNE_ONLY,
     '\0', "prune",
@@ -409,17 +489,13 @@ OptCell opts[] =
    {OPT_CPU_LIMIT,
     '\0', "cpu-limit",
     OptArg, "300",
-    "Limit the cpu time the prover should run. The optional argument "
-    "is the CPU time in seconds. The prover will terminate immediately"
-    " after reaching the time limit, regardless of internal state. This"
-    " option may not work "
-    "everywhere, due to broken and/or strange behaviour of setrlimit() "
-    "in some UNIX implementations. It does work under all tested "
-    "versions of Solaris, HP-UX, MacOS-X, and GNU/Linux. As a side "
-    "effect, this "
-    "option will inhibit core file writing. Please note that if you"
-    " use both --cpu-limit and --soft-cpu-limit, the soft limit has to"
-    " be smaller than the hard limit to have any effect. "},
+    "Limit the (per core) cpu time the prover should run. The optional "
+    "argument is the CPU time in seconds. The prover will terminate "
+    "immediately after reaching the time limit, regardless of internal "
+    "state. As a side effect, this option will inhibit core file "
+    "writing. Please note that if you use both --cpu-limit and "
+    "--soft-cpu-limit, the soft limit has to "
+    "be smaller than the hard limit to have any effect. "},
 
    {OPT_SOFTCPU_LIMIT,
     '\0', "soft-cpu-limit",
@@ -442,6 +518,27 @@ OptCell opts[] =
     "You will usually get CPU time information. On systems returning "
     "more information with the rusage() system call, you will also "
     "get information about memory consumption."},
+
+   {OPT_SELECT_STRATEGY,
+    '\0', "select-strategy",
+    ReqArg, NULL,
+    "Select one of the built-in strategies and set all proof search "
+    "parameters accordingly."},
+
+   {OPT_PRINT_STRATEGY,
+    '\0', "print-strategy",
+    OptArg, ">current-strategy<",
+    "Print a representation of all search parameters and their setting "
+    "of a given strategy, then terminate. If no argument is given, "
+    "the current strategy is printed. Use the reserved name '>all-strats<'"
+    "to get a description of all built-in strategies,  '>all-names<' "
+    "to get a list of all names of strategies."},
+
+   {OPT_PARSE_STRATEGY,
+    '\0', "parse-strategy",
+    ReqArg, NULL,
+    "Parse the previously printed representation of strategy and set"
+    " all proof search parameters accordingly."},
 
    {OPT_STEP_LIMIT,
     'C', "processed-clauses-limit",
@@ -557,9 +654,9 @@ OptCell opts[] =
    {OPT_TSTP_PARSE,
     '\0', "tstp-in",
     NoArg, NULL,
-    "Set TPTP-3 as the input format (Note that TPTP-3 syntax "
-    "is still under development, and the version in E may not be "
-    "fully conforming at all times. E works on all TPTP 6.3.0 FOF "
+    "Set TPTP-3 as the input format TPTP-3 syntax is still under "
+    "development, and any given version in E may not be "
+    "fully conforming at all times. E works on all TPTP 8.2.0 FOF "
     "and CNF files (including includes)."},
 
    {OPT_TSTP_PRINT,
@@ -591,40 +688,36 @@ OptCell opts[] =
    {OPT_AUTO,
     '\0', "auto",
     NoArg, NULL,
-    "Automatically determine settings for proof search. This is "
-    "equivalent to -xAuto -tAuto --sine=Auto."},
-
-   {OPT_SATAUTO,
-    '\0', "satauto",
-    NoArg, NULL,
-    "Automatically determine settings for proof/saturation search. This is "
-    "equivalent to -xAuto -tAuto."},
-
-   {OPT_AUTODEV,
-    '\0', "autodev",
-    NoArg, NULL,
-    "Automatically determine settings for proof search (development "
-    "version). This is equivalent to -xAutoDev -tAutoDev --sine=Auto."},
-
-   {OPT_SATAUTODEV,
-    '\0', "satautodev",
-    NoArg, NULL,
-    "Automatically determine settings for proof/saturation search "
-    "(development version). This is equivalent to -xAutoDev -tAutoDev."},
+    "Automatically determine settings for proof search."},
 
    {OPT_AUTO_SCHED,
     '\0', "auto-schedule",
-    NoArg, NULL,
+    OptArg, "1",
     "Use the (experimental) strategy scheduling. This will try several "
     "different fully specified search strategies (aka \"Auto-Modes\"), "
     "one after the other, until a proof or saturation is found, or the "
-    "time limit is exceeded."},
+    "time limit is exceeded. The optional argument is the number of CPUs "
+    "on which the schedule is going to be executed on. By default, "
+    "the schedule is executed on a single core. To execute on all "
+    "cores of a system, set the argument to 'Auto', but note that this "
+    "will use all reported cores (even low-performance efficiency "
+    "cores, if available on the hardware platform and reported by the OS)."},
+
+    {OPT_FORCE_PREPROC_SCHED,
+    '\0', "force-preproc-sched",
+    ReqArg, NULL,
+    "When autoscheduling is used, make sure that preprocessing schedule is "
+    "inserted in the search categories"},
+
+    {OPT_SERIALIZE_SCHEDULE,
+    '\0', "serialize-schedule",
+    ReqArg, NULL,
+    "Convert parallel auto-schedule into serialized one."},
 
    {OPT_SATAUTO_SCHED,
     '\0', "satauto-schedule",
-    NoArg, NULL,
-    "Use the (experimental) strategy scheduling without SInE, thus "
-    "maintaining completeness."},
+    OptArg, "1",
+    "Use strategy scheduling without SInE, thus maintaining completeness."},
 
    {OPT_NO_PREPROCESSING,
     '\0', "no-preprocessing",
@@ -655,6 +748,20 @@ OptCell opts[] =
     "During preprocessing, abstain from unfolding (and removing) "
     "equational definitions."},
 
+   {OPT_INTRO_GOAL_DEFS,
+    '\0', "goal-defs",
+    OptArg, "All",
+    "Introduce Twee-style equational definitions for ground terms "
+    "in conjecture clauses. The argument can be None, All or Neg, which will "
+    "only consider ground terms from negative literals in the CNF (to be implemented)."},
+
+   {OPT_FINE_GOAL_DEFS,
+    '\0', "goal-subterm-defs",
+    NoArg, NULL,
+    "Introduce goal definitions for all conjecture ground subterms. "
+    "The default is to only introduce them for the maximal (with respect "
+    "to the subterm relation) ground terms in conjecture clauses (to be implemented)."},
+
    {OPT_SINE,
     '\0', "sine",
     OptArg, "Auto",
@@ -669,7 +776,7 @@ OptCell opts[] =
 
    {OPT_PRESAT_SIMPLIY,
     '\0', "presat-simplify",
-    NoArg, NULL,
+    OptArg, "true",
     "Before proper saturation do a complete interreduction of "
     "the proof state."},
 
@@ -801,25 +908,20 @@ OptCell opts[] =
     "very useful in most cases. You can define more heuristics using"
     " the option -H (see below)."},
 
-   {OPT_FILTER_LIMIT,
-    '\0', "filter-limit",
-    OptArg, "1000000",
-    "Set the limit on the number of 'storage units' in the proof "
-    "state, after which the set of unprocessed clauses will be "
-    "filtered against the processed clauses to eliminate redundant "
-    "clauses. As of E 0.7, a 'storage unit' is approximately one byte, "
-    "however, storage is estimated in an abstract way, independent of "
-    "hardware or memory allocation library, and the storage estimate "
-    "is only an approximation."},
+   {OPT_FILTER_ORPHANS_LIMIT,
+    '\0', "filter-orphans-limit",
+    OptArg, "100",
+    "Orphans are unprocessed clauses where one of the parents has been "
+    "removed by back-simolification. They are redundant and usually "
+    "removed lazily (i.e. only when they are selected for processing). "
+    "With this option you can select a limit on back-simplified clauses "
+    " after which orphans will be eagerly deleted."},
 
-   {OPT_FILTER_COPIES_LIMIT,
-    '\0', "filter-copies-limit",
-    OptArg, "800000",
-    "Set the number of storage units in new unprocessed clauses after"
-    " which the set of unprocessed clauses will be filtered for"
-    " equivalent copies of clauses (see above). As this operation is"
-    " cheaper, you may want to set this limit lower than"
-    " --filter-limit."},
+   {OPT_FORWARD_CONTRACT_LIMIT,
+    '\0', "forward-contract-limit",
+    OptArg, "80000",
+    "Set a limit on the number of processed clauses after which the "
+    "unprocessed clause set will be re-simplified and reweighted. "},
 
    {OPT_DELETE_BAD_LIMIT,
     '\0', "delete-bad-limit",
@@ -903,6 +1005,18 @@ OptCell opts[] =
     "Use simultaneous paramodulation for oriented from-literals. This "
     "is an experimental feature."},
 
+   {OPT_USE_SUPERSIM_PARAMOD,
+    '\0', "supersimul-paramod",
+    NoArg, NULL,
+    "Use supersimultaneous paramodulation to implement superposition. Default"
+    " is to use plain paramodulation."},
+
+   {OPT_USE_ORIENTED_SUPERSIM_PARAMOD,
+    '\0', "oriented-supersimul-paramod",
+    NoArg, NULL,
+    "Use supersimultaneous paramodulation for oriented from-literals. This "
+    "is an experimental feature."},
+
    {OPT_SPLIT_TYPES,
     '\0', "split-clauses",
     OptArg, "7",
@@ -938,11 +1052,18 @@ OptCell opts[] =
     NoArg, NULL,
     "If possible, reuse previous definitions for splitting."},
 
-   {OPT_REWEIGHT_LIMIT,
-    '\0', "reweight-limit",
-    OptArg, "30000",
-    "Set the number of new unprocessed clauses after which the set of"
-    " unprocessed clauses will be reevaluated."},
+   {OPT_DISEQ_DECOMPOSITION,
+    '\0', "disequality-decomposition",
+    OptArg, "1024",
+    "Enable the disequality decomposition inference. The optional "
+    "argument is the maximal literal number of clauses considered "
+    "for the inference."},
+
+   {OPT_DISEQ_DECOMP_MAXARITY,
+    '\0', "disequality-decomp-maxarity",
+    OptArg, "1",
+    "Limit disequality decomposition to function symbols of at most "
+    "the given arity."},
 
    {OPT_ORDERING,
     't', "term-ordering",
@@ -978,6 +1099,47 @@ OptCell opts[] =
     "Select a method for the generation of a precedence for use with "
     "the term ordering. Run '" NAME " -G none' for a list of "
     "options."},
+
+   {OPT_TO_CONJONLY_PREC,
+    '\0', "prec-pure-conj",
+    OptArg, "10",
+    "Set a weight for symbols that occur in conjectures only to determine"
+    "where to place it in the precedence. This value is used for a rough"
+    "pre-order, the normal schemes only sort within symbols with the same"
+    "occurrence modifier."},
+
+   {OPT_TO_CONJAXIOM_PREC,
+    '\0', "prec-conj-axiom",
+    OptArg, "5",
+    "Set a weight for symbols that occur in both conjectures and axioms"
+    "to determine where to place it in the precedence. This value is "
+    "used for a rough pre-order, the normal schemes only sort within "
+    "symbols with the same occurrence modifier."},
+
+   {OPT_TO_AXIOMONLY_PREC,
+    '\0', "prec-pure-axiom",
+    OptArg, "2",
+    "Set a weight for symbols that occur in axioms only "
+    "to determine where to place it in the precedence. This value is "
+    "used for a rough pre-order, the normal schemes only sort within "
+    "symbols with the same occurrence modifier."},
+
+   {OPT_TO_SKOLEM_PREC,
+    '\0', "prec-skolem",
+    OptArg, "2",
+    "Set a weight for Skolem symbols "
+    "to determine where to place it in the precedence. This value is "
+    "used for a rough pre-order, the normal schemes only sort within "
+    "symbols with the same occurrence modifier."},
+
+   {OPT_TO_DEFPRED_PREC,
+    '\0', "prec-defpred",
+    OptArg, "2",
+    "Set a weight for introduced predicate symbols (usually via definitional "
+    "CNF or clause splitting) "
+    "to determine where to place it in the precedence. This value is "
+    "used for a rough pre-order, the normal schemes only sort within "
+    "symbols with the same occurrence modifier."},
 
    {OPT_TO_CONSTWEIGHT,
     'c', "order-constant-weight",
@@ -1023,6 +1185,16 @@ OptCell opts[] =
     " to make Set-of-Support-strategies complete for the non-equational"
     " case (It still is incomplete for the equational case, but pretty"
     " useless anyways)."},
+
+   {OPT_TO_LIT_CMP,
+    '\0', "literal-comparison",
+    ReqArg, NULL,
+    "Modify how literal comparisons are done. 'None' is equivalent to the "
+    "previous option, 'Normal' uses the normal lifting of the term ordering, "
+    "'TFOEqMax' uses the equivalent of a transfinite ordering deciding on the "
+    "predicate symbol and making equational literals maximal (note that this "
+    "setting makes the prover incomplere), and 'TFOEqMin' "
+    "modifies this by making equational symbols minimal."},
 
    {OPT_TPTP_SOS,
     '\0', "sos-uses-input-types",
@@ -1091,6 +1263,11 @@ OptCell opts[] =
     "(orientable equations) only, 2 indicates full rewriting with "
     "rules and instances of unorientable equations. Default behavior is 2."},
 
+   {OPT_DEMOD_LAMBDA,
+    '\0', "demod-under-lambda",
+    ReqArg, NULL,
+    "Demodulate *closed* subterms under lambdas."},
+
    {OPT_STRONG_RHS_INSTANCE,
     '\0', "strong-rw-inst",
     NoArg, NULL,
@@ -1116,12 +1293,25 @@ OptCell opts[] =
     "Enable periodic SAT checking whenever the total proof state size "
     "increases by the given limit."},
 
+   {OPT_SAT_TTINSERT_INTERVAL,
+    '\0', "satcheck-ttinsert-interval",
+    OptArg, "5000000",
+    "Enable periodic SAT checking whenever the number of term tops "
+    "insertions matches the given limit (which grows exponentially)."},
+
    {OPT_SATCHECK,
     '\0', "satcheck",
     OptArg, "FirstConst",
     "Set the grounding strategy for periodic SAT checking. Note that to "
     "enable SAT checking, it is also necessary to set the interval with "
     "one of the previous two options."},
+
+   {OPT_SAT_DEC_LIMIT,
+    '\0', "satcheck-decision-limit",
+    OptArg, "100",
+    "Set the number of decisions allowed for each run of the SAT solver. "
+    "If the option is not given, the built-in value is 10000. Use -1 to "
+    "allow unlimited decision."},
 
    {OPT_SAT_NORMCONST,
     '\0', "satcheck-normalize-const",
@@ -1174,6 +1364,13 @@ OptCell opts[] =
     "By default, the watchlist is brought into normal form with respect "
     "to the current processed clause set and certain simplifications. "
     "This option disables simplification for the watchlist."},
+
+   {OPT_FW_SUMBSUMPTION_AGGRESSIVE,
+    '\0', "fw-subsumption-aggressive",
+    NoArg, NULL,
+    "Perform forward subsumption on newly generated clauses before they "
+    "are evaluated. This is particularly useful if heuristic evaluation is "
+    "very expensive, e.g. via externally connected neural networks."},
 
    {OPT_NO_INDEXED_SUBSUMPTION,
     '\0', "conventional-subsumption",
@@ -1323,26 +1520,234 @@ OptCell opts[] =
     "is a fudge factor that determines when definitions are introduced. "
     "0 disables definitions completely. The default works well."},
 
-   {OPT_DEF_CNF_OLD,
-    '\0', "old-cnf",
-    OptArg, TFORM_RENAME_LIMIT_STR,
-    "As the previous option, but use the classical, well-tested "
-    "clausification algorithm as opposed to the newewst one which "
-    "avoides some algorithmic pitfalls and hence works better on "
-    "some exotic formulae. The two may produce slightly different "
-    "(but equisatisfiable) clause normal forms."},
+   {OPT_FOOL_UNROLL,
+    '\0', "fool-unroll",
+    ReqArg, NULL,
+    "Enable or disable FOOL unrolling. Useful for some SH problems."},
 
    {OPT_MINISCOPE_LIMIT,
     '\0', "miniscope-limit",
     OptArg, TFORM_MINISCOPE_LIMIT_STR,
-    "Set the limit of variables to miniscope per input formula. The build-in "
-    "default is 1000. Only applies to the new (default) clausification "
+    "Set the limit of sub-formula-size to miniscope. The build-in"
+    "default is 256. Only applies to the new (default) clausification "
     "algorithm"},
 
    {OPT_PRINT_TYPES,
     '\0', "print-types",
     NoArg, NULL,
     "Print the type of every term. Useful for debugging purposes."},
+
+   {OPT_APP_ENCODE,
+    '\0', "app-encode",
+    NoArg, NULL,
+    "Encodes terms in the proof state using applicative encoding, "
+    "prints encoded input problem and exits."},
+
+   {OPT_ARG_CONG,
+    '\0', "arg-cong",
+    ReqArg, NULL,
+    "Turns on ArgCong inference rule. Excepts an argument \"all\" or \"max\" "
+    "that applies the rule to all or only literals that are eligible "
+    "for resolution."},
+
+
+   {OPT_NEG_EXT,
+    '\0', "neg-ext",
+    ReqArg, NULL,
+    "Turns on NegExt inference rule. Excepts an argument \"all\" or \"max\" "
+    "that applies the rule to all or only literals that are eligible "
+    "for resolution."},
+
+   {OPT_POS_EXT,
+    '\0', "pos-ext",
+    ReqArg, NULL,
+    "Turns on PosExt inference rule. Excepts an argument \"all\" or \"max\" "
+    "that applies the rule to all or only literals that are eligible "
+    "for resolution."},
+
+   {OPT_EXT_SUP,
+    '\0', "ext-sup-max-depth",
+    ReqArg, NULL,
+    "Sets the maximal proof depth of the clause which will be considered for "
+    " Ext-family of inferences. Negative value disables the rule."},
+
+   {OPT_INVERSE_RECOGNITION,
+    '\0', "inverse-recognition",
+    NoArg, NULL,
+    "Enables the recognition of injective function symbols. If such a symbol is "
+    "recognized, existence of the inverse function is asserted by adding a "
+    "corresponding axiom."},
+
+   {OPT_REPLACE_INJ_DEFS,
+    '\0', "replace-inj-defs",
+    NoArg, NULL,
+    "After CNF and before saturation, replaces all clauses that are definitions "
+    " of injectivity by axiomatization of inverse function."},
+
+   {OPT_LIFT_LAMBDAS,
+    '\0', "lift-lambdas",
+    ReqArg, NULL,
+    "Should the lambdas be replaced by named fuctions?"},
+
+   {OPT_ETA_NORMALIZE,
+    '\0', "eta-normalize",
+    ReqArg, NULL,
+    "Which form of eta normalization to perform?"},
+
+   {OPT_HO_ORDER_KIND,
+    '\0', "ho-order-kind",
+    ReqArg, NULL,
+    "Do we use simple LFHO order or a more advanced Boolean free lambda-KBO?"},
+
+   {OPT_LAMBDA_TO_FORALL,
+    '\0', "cnf-lambda-to-forall",
+    ReqArg, NULL,
+    "Do we turn equations of the form ^X.s (!)= ^X.t into (?)!X. s (!)= t ?"},
+
+   {OPT_LAM_WEIGHT,
+    '\0', "kbo-lam-weight",
+    ReqArg, NULL,
+    "Weight of lambda symbol in KBO."},
+
+   {OPT_DB_WEIGHT,
+    '\0', "kbo-db-weight",
+    ReqArg, NULL,
+    "Weight of DB var in KBO."},
+
+   {OPT_ELIM_LEIBNIZ,
+    '\0', "eliminate-leibniz-eq",
+    ReqArg, NULL,
+    "Maximal proof depth of the clause on which Leibniz"\
+    " equality elimination should be applied"\
+    "; -1 disaables Leibniz equality elimination altogether"},
+
+    {OPT_UNROLL_FORMULAS_ONLY,
+    '\0', "unroll-formulas-only",
+    ReqArg, NULL,
+    "Set to true if you want only formulas to be recognized as definitions"
+    " during CNF. Default is true."},
+
+    {OPT_PRIM_ENUM_KIND,
+    '\0', "prim-enum-mode",
+    ReqArg, NULL,
+    "Choose the mode of primitive enumeration "},
+
+    {OPT_PRIM_ENUM_MAX_DEPTH,
+    '\0', "prim-enum-max-depth",
+    ReqArg, NULL,
+    "Maximal proof depth of a clause on which primitive enumeration is applied."
+    " -1 disables primitive enumeration"},
+
+    {OPT_CHOICE_INST,
+    '\0', "inst-choice-max-depth",
+    ReqArg, NULL,
+    "Maximal proof depth of a clause which is going to"
+    " be scanned for occurrences of defined choice symbol"
+    " -1 disables scanning for choice symbols"},
+
+    {OPT_LOCAL_RW,
+    '\0', "local-rw",
+    ReqArg, NULL,
+    "Enable/disable local rewriting: if the clause is of the form s != t | "
+    " C, where s > t, rewrite all occurrences of s with t in C."},
+
+    {OPT_PRUNE_ARGS,
+    '\0', "prune-args",
+    ReqArg, NULL,
+    "Enable/disable pruning arguments of applied variables."},
+
+    {OPT_FUNC_PROJ_IMIT,
+    '\0', "func-proj-limit",
+    ReqArg, NULL,
+    "Maximal number of functional projections"},
+
+    {OPT_IMIT_LIMIT,
+    '\0', "imit-limit",
+    ReqArg, NULL,
+    "Maximal number of imitations"},
+
+    {OPT_IDENT_LIMIT,
+    '\0', "ident-limit",
+    ReqArg, NULL,
+    "Maximal number of identifications"},
+
+    {OPT_ELIM_LIMIT,
+    '\0', "elim-limit",
+    ReqArg, NULL,
+    "Maximal number of eliminations"},
+
+    {OPT_UNIF_MODE,
+    '\0', "unif-mode",
+    ReqArg, NULL,
+    "Set the mode of unification: either single or multi."},
+
+    {OPT_PATTERN_ORACLE,
+    '\0', "pattern-oracle",
+    ReqArg, NULL,
+    "Turn the pattern oracle on or off."},
+
+    {OPT_FIXPOINT_ORACLE,
+    '\0', "fixpoint-oracle",
+    ReqArg, NULL,
+    "Turn the pattern oracle on or off."},
+
+    {OPT_MAX_UNIFIERS,
+    '\0', "max-unifiers",
+    ReqArg, NULL,
+    "Maximal number of imitations"},
+
+    {OPT_MAX_UNIF_STEPS,
+    '\0', "max-unif-steps",
+    ReqArg, NULL,
+    "Maximal number of variable bindings that can "
+    "be done in one single call to copmuting the next unifier."},
+
+    {OPT_CNF_TIMEOUT_PORTION,
+    '\0', "classification-timeout-portion",
+    ReqArg, NULL,
+    "Which percentage (from 1 to 99) of the total CPU time will be devoted to "
+    "problem classification?"},
+
+    {OPT_PREINSTANTIATE_INDUCTION,
+    '\0', "preinstantiate-induction",
+    ReqArg, NULL,
+    "Abstract unit clauses coming from conjecture and use the abstractions "
+    "to instantiate clauses that look like the ones coming from induction axioms."},
+
+    {OPT_BCE,
+    '\0', "bce", ReqArg, NULL, "Turn blocked clause elimination on or off"},
+
+    {OPT_BCE_MAX_OCCS,
+    '\0', "bce-max-occs", ReqArg, NULL,
+    "Stop tracking symbol after it occurs in <arg> clauses"
+    " Set <arg> to -1 disable this limit"},
+
+    {OPT_PRED_ELIM,
+    '\0', "pred-elim", ReqArg, NULL, "Turn predicate elimination on or off"},
+
+    {OPT_PRED_ELIM_MAX_OCCS,
+    '\0', "pred-elim-max-occs", ReqArg, NULL,
+    "Stop tracking symbol after it occurs in <arg> clauses"
+    " Set <arg> to -1 disable this limit"},
+
+    {OPT_PRED_ELIM_TOLERANCE,
+    '\0', "pred-elim-tolerance", ReqArg, NULL,
+    "Tolerance for predicate elimination measures."},
+
+    {OPT_PRED_ELIM_GATES,
+    '\0', "pred-elim-recognize-gates", ReqArg, NULL, "Turn gate recognition for predicate elimination on or off"},
+
+    {OPT_PRED_ELIM_FORCE_MU_DECREASE,
+    '\0', "pred-elim-force-mu-decrease", ReqArg, NULL,
+     "Require that the square number of distinct free variables "
+     "decreases when doing predicate elimination. Helps avoid "
+     "creating huge clauses."},
+
+    {OPT_PRED_ELIM_IGNORE_CONJ_SYMS,
+    '\0', "pred-elim-ignore-conj-syms", ReqArg, NULL,
+     "Disable eliminating symbols that occur in the conjecture."},
+
+
 
    {OPT_NOOPT,
     '\0', NULL,
@@ -1351,7 +1756,6 @@ OptCell opts[] =
 };
 
 #endif
-
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/

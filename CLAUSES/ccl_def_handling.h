@@ -6,7 +6,7 @@ Author: Stephan Schulz (schulz@eprover.org)
 
 Contents
 
-  Datatypes for handling clausal definitons as used (up to now
+  Datatypes for handling clausal definitions as used (up to now
   implicitly) in splitting, i.e. data structures associating a clause
   with a fresh constant predicate symbol or literal.
 
@@ -54,7 +54,7 @@ typedef struct def_store_cell
 #define DefStoreCellFree(junk) SizeFree(junk, sizeof(DefStoreCell))
 
 DefStore_p DefStoreAlloc(TB_p terms); /* FVIindex will be added
-                                       * seperately */
+                                       * separately */
 void       DefStoreFree(DefStore_p junk);
 
 Eqn_p      GenDefLit(TB_p bank, FunCode pred, bool positive,
@@ -72,8 +72,3 @@ FunCode GetDefinitions(DefStore_p store, Eqn_p litlist,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

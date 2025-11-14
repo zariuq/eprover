@@ -63,7 +63,8 @@ typedef enum
    inf_eval_answers,
    inf_var_rename,
    inf_skolemize_out,
-   inf_neg_conjecture
+   inf_neg_conjecture,
+   inf_unroll_fool
 }InfType;
 
 typedef enum
@@ -80,34 +81,60 @@ typedef enum
 #define PCL_QUOTE  NULL
 #define PCL_EVALGC "evalgc"
 #define PCL_ER     "er"
+#define PCL_DDC    "diseq_decomp"
 #define PCL_PM     "pm"
 #define PCL_SPM    "spm"
 #define PCL_EF     "ef"
 #define PCL_OF     "of"
+#define PCL_SAT    "cdclpropres"
+#define PCL_PE_RESOLVE    "pred_elim_resolve"
 #define PCL_SPLIT  "split"
 #define TSTP_SPLIT_REFINED "esplit"
 #define TSTP_SPLIT_BASE    "split"
 #define PCL_RW     "rw"
+#define PCL_LOCAL_RW "local_rw"
 #define PCL_SR     "sr"
 #define PCL_CSR    "csr"
 #define PCL_ACRES  "ar"
 #define PCL_CN     "cn"
 #define PCL_CONDENSE "condense"
 
-#define PCL_SC     "split_conjunct"
-#define PCL_SE     "split_equiv"
-#define PCL_FS     "fof_simplification"
-#define PCL_NNF    "fof_nnf"
-#define PCL_ID     "introduced"
-#define PCL_ID_DEF "introduced(definition)"
-#define PCL_AD     "apply_def"
-#define PCL_SQ     "shift_quantors"
-#define PCL_VR     "variable_rename"
-#define PCL_SK     "skolemize"
-#define PCL_DSTR   "distribute"
-#define PCL_ANNOQ  "add_answer_literal"
-#define PCL_EVANS  "eval_answer_literal"
-#define PCL_NC     "assume_negation"
+#define PCL_SC         "split_conjunct"
+#define PCL_SE         "split_equiv"
+#define PCL_FS         "fof_simplification"
+#define PCL_NNF        "fof_nnf"
+#define PCL_ID         "introduced"
+#define PCL_ID_DEF     "introduced(definition)"
+#define PCL_AD         "apply_def"
+#define PCL_SQ         "shift_quantors"
+#define PCL_VR         "variable_rename"
+#define PCL_SK         "skolemize"
+#define PCL_DSTR       "distribute"
+#define PCL_EQ_TO_EQ   "lift_bool_eq"
+#define PCL_LL         "lift_lambdas"
+#define PCL_ANNOQ      "add_answer_literal"
+#define PCL_EXPDISTICT "epxand_distinct"
+#define PCL_EVANS      "eval_answer_literal"
+#define PCL_NC         "assume_negation"
+#define PCL_FU         "fool_unroll"
+#define PCL_LIFT_ITE   "lift_ite"
+#define PCL_EBV        "eliminate_boolean_vars"
+#define PCL_DYN_CNF    "dynamic_cnf"
+#define PCL_FLEX_RESOLVE "flex_resolve"
+#define PCL_ARG_CONG "arg_cong"
+#define PCL_NEG_EXT "neg_ext"
+#define PCL_POS_EXT "pos_ext"
+#define PCL_EXT_SUP "ext_sup"
+#define PCL_EXT_EQRES "ext_eqres"
+#define PCL_EXT_EQFACT "ext_eqfact"
+#define PCL_INV_REC "recognize_injectivity"
+#define PCL_CHOICE_AX "introduce_choice_axiom"
+#define PCL_LEIBNIZ_ELIM "eliminate_leibniz_eq"
+#define PCL_PRIM_ENUM "primitive_enumeration"
+#define PCL_CHOICE_INST "choice_inst"
+#define PCL_TRIGGER "trigger"
+#define PCL_PRUNE_ARG "prune_arg"
+
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */

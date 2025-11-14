@@ -40,28 +40,35 @@ HEURISTICS_LIB = che_wfcb.o che_wfcbadmin.o \
                  che_rawspecfeatures.o \
                  che_specsigfeatures.o \
 	         che_clauseweight.o \
+	         che_dagweight.o \
                  che_refinedweight.o \
 		 che_varweights.o \
 		 che_funweights.o \
 		 che_orientweight.o \
 		 che_fifo.o che_lifo.o \
                  che_learning.o \
-                 che_simweight.o che_hcb.o \
+                 che_simweight.o \
+		 che_to_params.o \
+	         che_hcb.o \
                  che_litselection.o \
 	         che_proofcontrol.o \
 		 che_hcbadmin.o \
 		 che_heuristics.o \
                  che_fcode_featurearrays.o\
-		 che_to_weightgen.o che_to_precgen.o \
+		 che_to_weightgen.o \
+		 che_to_precgen.o \
 		 che_to_autoselect.o \
                  che_axfilter.o \
-       che_strucweight.o \
-       che_prefixweight.o \
-       che_treeweight.o \
-       che_levweight.o \
-       che_tfidfweight.o \
-       che_termweights.o \
-		 che_termweight.o 
+		 che_strucweight.o \
+	         che_prefixweight.o \
+	         che_treeweight.o \
+		 che_levweight.o \
+	         che_tfidfweight.o \
+	         che_termweights.o \
+		 che_termweight.o \
+	         che_random.o \
+                 che_diversityweight.o \
+				 che_new_autoschedule.o
 
 
 $(LIB): $(HEURISTICS_LIB)

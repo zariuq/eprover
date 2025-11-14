@@ -21,6 +21,7 @@
 
 #include "ccl_eqnlist.h"
 #include "cte_typecheck.h"
+#include <cte_lambda.h>
 
 
 
@@ -219,6 +220,31 @@ int EqnListQueryPropNumber(Eqn_p list, EqnProperties prop)
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListExistsTermExcept()
+//
+//   Return number of equations with props set.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool EqnListExistsTermExcept(Eqn_p list, Eqn_p except, TermPredicateFun_p predicate)
+{
+   for(Eqn_p lit = list; lit; lit = lit->next)
+   {
+      if (lit != except && (predicate(lit->lterm) || predicate(lit->rterm)))
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -281,9 +307,9 @@ Eqn_p EqnListFromArray(Eqn_p* array, int lenght)
 //   Push the literals onto a newly created stack and return it. Does
 //   not copy anything! The caller has to free the stack.
 //
-// Global Variables:
+// Global Variables: -
 //
-// Side Effects    :
+// Side Effects    : Allocates the stack.
 //
 /----------------------------------------------------------------------*/
 
@@ -298,6 +324,67 @@ PStack_p EqnListToStack(Eqn_p list)
    }
    return stack;
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListFromStack()
+//
+//   Create a list from a stack of equations. The stack is destroyed
+//   and freed!
+//
+// Global Variables: -
+//
+// Side Effects    : Frees the stack, links the literals.
+//
+/----------------------------------------------------------------------*/
+
+Eqn_p EqnListFromStack(PStack_p stack)
+{
+   Eqn_p res = NULL, handle;
+
+   assert(stack);
+
+   while(!PStackEmpty(stack))
+   {
+      handle = PStackPopP(stack);
+      EqnListInsertElement(&res, handle);
+   }
+   PStackFree(stack);
+
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListSplitToStacks()
+//
+//   Push the literals onto the provided stacks - those with prop set
+//   onto "pos", the others onto "neg".
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+void EqnListSplitToStacks(Eqn_p list, PStack_p pos, PStack_p neg, EqnProperties prop)
+{
+   while(list)
+   {
+      if(EqnQueryProp(list, prop))
+      {
+         PStackPushP(pos, list);
+      }
+      else
+      {
+         PStackPushP(neg, list);
+      }
+      list = list->next;
+   }
+}
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -616,7 +703,7 @@ Eqn_p EqnListCopyDisjoint(Eqn_p list)
 // Function: EqnListCopyRepl()
 //
 //   Return a copy of the list with terms from bank, except that
-//   all occurances of "old" are replaced with repl (which has to be
+//   all occurrences of "old" are replaced with repl (which has to be
 //   in bank).
 //
 // Global Variables: -
@@ -633,6 +720,37 @@ Eqn_p EqnListCopyRepl(Eqn_p list, TB_p bank, Term_p old, Term_p repl)
    while(list)
    {
       *insert = EqnCopyRepl(list, bank, old, repl);
+      insert = &((*insert)->next);
+      list = list->next;
+   }
+   *insert = NULL;
+
+   return newlist;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListCopyReplPlain()
+//
+//   Return a copy of the list with terms from bank, except that
+//   all occurrences of "old" are replaced with repl (which has to be
+//   in bank). Terma are not instantiated.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Eqn_p EqnListCopyReplPlain(Eqn_p list, TB_p bank, Term_p old, Term_p repl)
+{
+   Eqn_p  newlist = NULL;
+   EqnRef insert = &newlist;
+
+   while(list)
+   {
+      *insert = EqnCopyReplPlain(list, bank, old, repl);
       insert = &((*insert)->next);
       list = list->next;
    }
@@ -683,7 +801,7 @@ Eqn_p EqnListNegateEqns(Eqn_p list)
 //
 /----------------------------------------------------------------------*/
 
-int EqnListRemoveDuplicates(Eqn_p list)
+int EqnListRemoveDuplicates1(Eqn_p list)
 {
    EqnRef handle;
    int    removed = 0;
@@ -707,6 +825,35 @@ int EqnListRemoveDuplicates(Eqn_p list)
    }
    return removed;
 }
+
+int EqnListRemoveDuplicates(Eqn_p list)
+{
+   EqnRef handle;
+   int    removed = 0;
+   PObjTree_p litstore = NULL;
+
+   if(list && list->next) // Nothing to do for very short clause.
+   {
+      PTreeObjStore(&litstore, list, LiteralSyntaxCompare);
+
+      handle = &(list->next);
+      while(*handle)
+      {
+         if(PTreeObjStore(&litstore, *handle, LiteralSyntaxCompare))
+         {
+            EqnListDeleteElement(handle);
+            removed++;
+         }
+         else
+         {
+            handle = &((*handle)->next);
+         }
+      }
+      PObjTreeFree(litstore, DummyObjDelFun);
+   }
+   return removed;
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -866,7 +1013,7 @@ Eqn_p EqnListFindTrue(Eqn_p list)
 // Function: EqnListIsTrivial()
 //
 //   Return true if the list contains two equal literals with
-//   opposing signs or a literal that always evaluates to true.
+//   opposing signs.
 //
 // Global Variables: -
 //
@@ -878,12 +1025,10 @@ bool EqnListIsTrivial(Eqn_p list)
 {
    Eqn_p handle;
 
+   //printf(COMCHAR" EqnListIsTrivial(%d)\n", EqnListLength(list));
+
    while(list)
    {
-      if(EqnIsTrue(list))
-      {
-         return true;
-      }
       for(handle = list->next; handle; handle = handle->next)
       {
          if(!PropsAreEquiv(handle, list, EPIsPositive))
@@ -896,8 +1041,86 @@ bool EqnListIsTrivial(Eqn_p list)
       }
       list = list->next;
    }
+   //printf(COMCHAR" Done\n");
    return false;
 }
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnLongListIsTrivial()
+//
+//   As EqnListIsTrivial(), but with an algorithm optimised for long
+//   lists.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+static int comp_stack_eqns(const void* v1, const void* v2)
+{
+   const IntOrP* e1 = (const IntOrP*) v1;
+   const IntOrP* e2 = (const IntOrP*) v2;
+
+   return EqnSyntaxCompare(e1->p_val, e2->p_val);
+}
+
+bool EqnLongListIsTrivial(Eqn_p list)
+{
+   PStack_p pos_lits;
+   PStack_p neg_lits;
+   bool res = false;
+   PStackPointer pp, np;
+   Eqn_p key, key2;
+   int cmpres;
+
+   pos_lits = PStackAlloc();
+   neg_lits = PStackAlloc();
+
+
+   EqnListSplitToStacks(list, pos_lits, neg_lits, EPIsPositive);
+   PStackSort(pos_lits, comp_stack_eqns);
+   PStackSort(neg_lits, comp_stack_eqns);
+
+   pp = 0;
+   np = 0;
+   while(pp < PStackGetSP(pos_lits))
+   {
+      key = PStackElementP(pos_lits, pp);
+      np = PStackBinSearch(neg_lits, key, np,
+                           PStackGetSP(neg_lits),
+                           EqnSyntaxCompare);
+      if(np >= PStackGetSP(neg_lits))
+      {
+         break;
+      }
+      key2 = PStackElementP(neg_lits, np);
+      cmpres = EqnSyntaxCompare(key, key2);
+      if(cmpres == 0)
+      {
+         res = true;
+         break;
+      }
+      else
+      {
+         if(np >= PStackGetSP(neg_lits))
+         {
+            break;
+         }
+         pp = PStackBinSearch(pos_lits, key2,
+                              pp, PStackGetSP(pos_lits),
+                              EqnSyntaxCompare);
+      }
+   }
+   PStackFree(pos_lits);
+   PStackFree(neg_lits);
+
+   return res;
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -1044,7 +1267,8 @@ int EqnListOrient(OCB_p ocb, Eqn_p list)
 //
 //   Determine for each literal wether it is maximal or not. Returns
 //   number of maximal literals. Also determines strictly maximal
-//   literals.
+//   literals. Returns number of maximal literals (although nobody
+//   seems to care ;-).
 //
 // Global Variables: -
 //
@@ -1052,12 +1276,13 @@ int EqnListOrient(OCB_p ocb, Eqn_p list)
 //
 /----------------------------------------------------------------------*/
 
-int EqnListMaximalLiterals(OCB_p ocb, Eqn_p list)
+int EqnListMaximalLiterals1(OCB_p ocb, Eqn_p list)
 {
    Eqn_p handle, stepper;
    CompareResult cmp;
    int res = 0;
 
+   printf("Drin\n");
    res = EqnListSetProp(list, EPIsMaximal|EPIsStrictlyMaximal);
    for(handle = list; handle; handle = handle->next)
    {
@@ -1088,8 +1313,70 @@ int EqnListMaximalLiterals(OCB_p ocb, Eqn_p list)
          }
       }
    }
+   printf("Draussen\n");
    return res;
 }
+
+int EqnListMaximalLiterals(OCB_p ocb, Eqn_p list)
+{
+   PStack_p archive;
+   Eqn_p cand, maxlits = NULL;
+   CompareResult cmp;
+   int res = 0;
+   EqnRef stepper;
+
+   archive = EqnListToStack(list);
+
+   res = EqnListSetProp(list, EPIsStrictlyMaximal);
+   EqnListDelProp(list, EPIsMaximal);
+
+   while(list)
+   {
+      cand = EqnListExtractElement(&list);
+      stepper = &list;
+
+      while(*stepper)
+      {
+         cmp = LiteralCompare(ocb, cand, *stepper);
+
+         if(cmp ==  to_greater)
+         {
+            // cand survives, *stepper is dead
+            EqnDelProp(*stepper, EPIsStrictlyMaximal);
+            EqnListExtractElement(stepper);
+         }
+         else if(cmp ==  to_lesser)
+         {
+            // cand is dead
+            EqnDelProp(cand, EPIsStrictlyMaximal);
+            cand = NULL;
+            break;
+         }
+         else if(cmp == to_equal)
+         {
+            // both survive, but neither is strictly maximal
+            EqnDelProp(*stepper, EPIsStrictlyMaximal);
+            EqnDelProp(cand, EPIsStrictlyMaximal);
+            stepper = &((*stepper)->next);
+         }
+         else
+         {
+            // Incomparable, both survive
+            stepper = &((*stepper)->next);
+         }
+      }
+      if(cand)
+      {
+         EqnListInsertElement(&maxlits, cand);
+      }
+   }
+   res = EqnListSetProp(maxlits, EPIsMaximal);
+   list = EqnListFromStack(archive);
+
+   return res;
+}
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -1414,6 +1701,30 @@ void EqnListAddSymbolDistribution(Eqn_p list, long *dist_array)
    }
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListAddTypeDistribution()
+//
+//   Count the number of occurrences of types of function symbols in list and
+//   add them to type_array, which has to be a pointer to an array of
+//   long that is sufficiently long (and preferably adequatly
+//   initialized).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void EqnListAddTypeDistribution(Eqn_p list, long *type_array)
+{
+   while(list)
+   {
+      EqnAddTypeDistribution(list, type_array);
+      list = list->next;
+   }
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -1467,7 +1778,7 @@ void EqnListAddSymbolFeatures(Eqn_p list, PStack_p mod_stack, long *feature_arra
 //
 // Function: EqnListComputeFunctionRanks()
 //
-//   Compute the occurance rank for all function symbols in list.
+//   Compute the occurrence rank for all function symbols in list.
 //
 // Global Variables:
 //
@@ -1513,6 +1824,33 @@ long EqnListCollectVariables(Eqn_p list, PTree_p *tree)
 
 /*-----------------------------------------------------------------------
 //
+// Function: EqnListCollectFCodes()
+//
+//   Add all FCodes in list to tree. Return number of distinct
+//   FCodes.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+long EqnListCollectFCodes(Eqn_p list, NumTree_p *tree)
+{
+   long res = 0;
+
+   while(list)
+   {
+      res+=EqnCollectFCodes(list, tree);
+      list = list->next;
+   }
+   return res;
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
 // Function: EqnListAddFunOccs()
 //
 //   For each symbol in literals that is not already marked in
@@ -1543,9 +1881,10 @@ long EqnListAddFunOccs(Eqn_p list,
 
 /*-----------------------------------------------------------------------
 //
-// Function: EqnListTermSetProp()
+// Function: EqnListSignedTermSetProp()
 //
-//   Set prop in all terms in list.
+//   Set prop in all terms in the literals in list selected via the
+//   pos/neg parameters.
 //
 // Global Variables: -
 //
@@ -1553,14 +1892,52 @@ long EqnListAddFunOccs(Eqn_p list,
 //
 /----------------------------------------------------------------------*/
 
-void EqnListTermSetProp(Eqn_p list, TermProperties props)
+void EqnListSignedTermSetProp(Eqn_p list, TermProperties props, bool pos, bool neg)
 {
    while(list)
    {
-      EqnTermSetProp(list, props);
+      if(pos && EqnIsPositive(list))
+      {
+         EqnTermSetProp(list, props);
+      }
+      if(neg && EqnIsNegative(list))
+      {
+         EqnTermSetProp(list, props);
+      }
       list = list->next;
    }
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListSignedTermDelProp()
+//
+//   Delete prop in all terms in the literals in list selected via the
+//   pos/neg parameters.
+//
+// Global Variables: -
+//
+// Side Effects    : None beyond the purpose
+//
+/----------------------------------------------------------------------*/
+
+void EqnListSignedTermDelProp(Eqn_p list, TermProperties props, bool pos, bool neg)
+{
+   while(list)
+   {
+      if(pos && EqnIsPositive(list))
+      {
+         EqnTermDelProp(list, props);
+      }
+      if(neg && EqnIsNegative(list))
+      {
+         EqnTermDelProp(list, props);
+      }
+      list = list->next;
+   }
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -1591,32 +1968,6 @@ long EqnListTBTermDelPropCount(Eqn_p list, TermProperties props)
 
 /*-----------------------------------------------------------------------
 //
-// Function: EqnListTermDelProp()
-//
-//   Delete prop in all terms in list, return number of termcells in
-//   which prop was set.
-//
-// Global Variables: -
-//
-// Side Effects    : As above
-//
-/----------------------------------------------------------------------*/
-
-long EqnListTermDelProp(Eqn_p list, TermProperties props)
-{
-   long count = 0;
-
-   while(list)
-   {
-      EqnTermDelProp(list, props);
-      list = list->next;
-   }
-   return count;
-}
-
-
-/*-----------------------------------------------------------------------
-//
 // Function: EqnListCollectSubterms()
 //
 //   Collect all subterms of list onto collector. Assumes that
@@ -1637,6 +1988,102 @@ long EqnListCollectSubterms(Eqn_p list, PStack_p collector)
    {
       res+= EqnCollectSubterms(list, collector);
       list = list->next;
+   }
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListCollectGroundTerms()
+//
+//   Collect the non-constant ground terms of (positive/negative)
+//   equations in list into res.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations via *res.
+//
+/----------------------------------------------------------------------*/
+
+long EqnListCollectGroundTerms(Eqn_p list, PTree_p *res, bool all_subterms,
+                               bool pos_lits, bool neg_lits)
+{
+   long count = 0;
+
+   while(list)
+   {
+      if((EqnIsPositive(list)&&pos_lits)||(EqnIsNegative(list)&&neg_lits))
+      {
+         count += EqnCollectGroundTerms(list, res, all_subterms);
+      }
+      list = list->next;
+   }
+   return count;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListMapTerms()
+//
+//   Map all terms in the equation list using f.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets the OpFlag of newly collected terms.
+//
+/----------------------------------------------------------------------*/
+
+void EqnListMapTerms(Eqn_p list, TermMapper_p f, void* arg)
+{
+   for(Eqn_p lit = list; lit; lit = lit->next)
+   {
+      EqnMap(lit, f, arg);
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListLambdaNormalize()
+//
+//   Map all terms in the equation list using f.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets the OpFlag of newly collected terms.
+//
+/----------------------------------------------------------------------*/
+
+void EqnListLambdaNormalize(Eqn_p list)
+{
+   if(list != NULL)
+   {
+      EqnListMapTerms(list, (TermMapper_p)LambdaNormalizeDB, list->bank);
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: EqnListFindCompLitExcept()
+//
+//   Try to find if there are literal complementary to y in xs
+//   (ignoring exc in it) and ys. Follow dereference as d_x and d_y.
+//
+// Global Variables: -
+//
+// Side Effects    : Sets the OpFlag of newly collected terms.
+//
+/----------------------------------------------------------------------*/
+
+bool EqnListFindCompLitExcept(Eqn_p xs, Eqn_p exc, Eqn_p y,
+                              DerefType d_x, DerefType d_y)
+{
+   bool res = false;
+   for(Eqn_p x = xs; !res && x; x = x->next)
+   {
+      if(x != exc && EqnIsPositive(x) != EqnIsPositive(y))
+      {
+         res = EqnEqualDeref(x, y, d_x, d_y);
+      }
    }
    return res;
 }

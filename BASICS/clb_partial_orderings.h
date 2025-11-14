@@ -45,6 +45,12 @@ typedef enum
    to_notleeq
 }CompareResult;
 
+typedef enum ho_order_kind 
+{
+   LFHO_ORDER, // older LFHO order
+   LAMBDA_ORDER  // Boolean free HO order
+} HoOrderKind;
+
 
 
 /*---------------------------------------------------------------------*/
@@ -60,7 +66,7 @@ extern char*  POCompareSymbol[];
                        (((res)>0) ? to_greater:to_equal))
 
 
-static __inline__ CompareResult POInverseRelation(CompareResult
+static inline CompareResult POInverseRelation(CompareResult
                     relation);
 
 
@@ -81,7 +87,7 @@ static __inline__ CompareResult POInverseRelation(CompareResult
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ CompareResult POInverseRelation(CompareResult
+static inline CompareResult POInverseRelation(CompareResult
                     relation)
 {
    CompareResult res = relation;

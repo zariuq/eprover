@@ -1,23 +1,20 @@
 /*-----------------------------------------------------------------------
 
-File  : cco_proofproc.h
+  File  : cco_proofproc.h
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Top level proof procedure
 
-  Copyright 1998-2016 by the author.
+  Copyright 1998-2023 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Mon Jun  8 04:19:50 MET DST 1998
-    New
+  Created: Mon Jun  8 04:19:50 MET DST 1998
 
 -----------------------------------------------------------------------*/
 
@@ -33,6 +30,7 @@ Changes
 #include <che_to_autoselect.h>
 #include <cco_clausesplitting.h>
 #include <cco_forward_contraction.h>
+#include <cco_diseq_decomp.h>
 #include <cco_interpreted.h>
 #include <ccl_satinterface.h>
 
@@ -68,12 +66,14 @@ void     ProofStateResetProcessedSet(ProofState_p state,
                                      ClauseSet_p set);
 void     ProofStateResetProcessed(ProofState_p state,
                                   ProofControl_p control);
+void ProofStateMoveToTmpStore(ProofState_p state, ProofControl_p control);
 Clause_p ProcessClause(ProofState_p state, ProofControl_p control,
                        long answer_limit);
 Clause_p Saturate(ProofState_p state, ProofControl_p control, long
                   step_limit, long proc_limit, long unproc_limit, long
                   total_limit,  long generated_limit, long tb_insert_limit,
                   long answer_limit);
+Clause_p SATCheck(ProofState_p state, ProofControl_p control);
 
 
 

@@ -1,13 +1,11 @@
 #------------------------------------------------------------------------
 #
-# File  : Makefile for basic_lib of the CLIB library
+# File  : Makefile for BASICS.a library of generic data types and
+# algorithms.
 #
 # Author: Stephan Schulz
 #
-# Changes
-#
-# <1> Sun Jul  6 22:55:11 MET DST 1997
-#     New
+# Created: Sun Jul  6 22:55:11 MET DST 1997
 #
 #------------------------------------------------------------------------
 
@@ -26,7 +24,7 @@ depend: *.c *.h
 # Remove all automatically generated files
 
 clean:
-	@touch does_exist.o does_exist.a; rm *.o  *.a
+	@rm -f *.o  *.a
 
 # Services (provided by the master Makefile)
 
@@ -39,13 +37,18 @@ BASIC_LIB = clb_error.o clb_memory.o clb_os_wrapper.o \
             clb_stringtrees.o clb_numtrees.o clb_numxtrees.o \
             clb_floattrees.o clb_pstacks.o\
             clb_pqueue.o clb_dstacks.o clb_ptrees.o clb_quadtrees.o\
-            clb_regmem.o\
-	    clb_objtrees.o clb_fixdarrays.o\
+            clb_regmem.o clb_permastrings.o \
+	    clb_objtrees.o clb_objmaps.o clb_fixdarrays.o\
             clb_plist.o clb_pdarrays.o clb_pdrangearrays.o \
             clb_ddarrays.o clb_sysdate.o \
             clb_intmap.o \
             clb_simple_stuff.o clb_partial_orderings.o \
-            clb_plocalstacks.o
+            clb_plocalstacks.o clb_min_heap.o
+
+MIN_HEAP = clb_min_heap.o
+
+min_heap: $(MIN_HEAP)
+	$(LD) -o min_heap  $(BASIC_LIB) -lm
 
 $(LIB): $(BASIC_LIB)
 	$(AR) $(LIB) $(BASIC_LIB)

@@ -1,25 +1,24 @@
 /*-----------------------------------------------------------------------
 
-File  : ccl_derivation.c
+  File  : ccl_derivation.c
 
-Author: Stephan Schulz (schulz@eprover.org)
+  Author: Stephan Schulz (schulz@eprover.org)
 
-Contents
+  Contents
 
   Functions related to the construction, manipulation, and printing of
   explicit proof objects in E.
 
-  Copyright 2013 by the author.
+  Copyright 2013-2018 by the author.
   This code is released under the GNU General Public Licence.
   See the file COPYING in the main E directory for details.
   Run "eprover -h" for contact information.
 
-Changes
+  Changes
 
-<1> Sat Apr  6 10:58:29 CEST 2013
-    New
+  Created Sat Apr  6 10:58:29 CEST 2013
 
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "ccl_derivation.h"
 
@@ -29,16 +28,18 @@ Changes
 /*                        Global Variables                             */
 /*---------------------------------------------------------------------*/
 
-ProofObjectType BuildProofObject = 0;
+ProofObjectType PrintProofObject = 0;
 bool            ProofObjectRecordsGCSelection = false;
 
 char *opids[] =
 {
    "NOP",
    "QUOTE",
+   "AddArg",
    /* Simplifying */
    PCL_EVALGC,
    PCL_RW,
+   PCL_LOCAL_RW,
    PCL_RW,
    PCL_AD,
    PCL_CSR,
@@ -57,23 +58,50 @@ char *opids[] =
    PCL_SK,
    PCL_DSTR,
    PCL_ANNOQ,
+   PCL_EXPDISTICT,
    /* Generating */
    PCL_PM,
    PCL_SPM,
    PCL_OF,
    PCL_EF,
    PCL_ER,
+   PCL_DDC,
+   PCL_SAT,
+   PCL_PE_RESOLVE,
    /* Others */
    PCL_SE,
    PCL_ID_DEF,
-   PCL_SC
+   PCL_SC,
+   PCL_EQ_TO_EQ,
+   PCL_LL,
+   PCL_FU,
+   PCL_LIFT_ITE,
+   PCL_EBV,
+   /* HO inferences */
+   PCL_DYN_CNF,
+   PCL_FLEX_RESOLVE,
+   PCL_ARG_CONG,
+   PCL_NEG_EXT,
+   PCL_POS_EXT,
+   PCL_EXT_SUP,
+   PCL_EXT_EQRES,
+   PCL_EXT_EQFACT,
+   PCL_INV_REC,
+   PCL_CHOICE_AX,
+   PCL_LEIBNIZ_ELIM,
+   PCL_PRIM_ENUM,
+   PCL_CHOICE_INST,
+   PCL_TRIGGER,
+   PCL_PRUNE_ARG
 };
 
 char *optheory [] =
 {
    NULL,
    NULL,
+   "NA",
    /* Simplifying */
+   NULL,
    NULL,
    NULL,
    NULL,
@@ -94,13 +122,38 @@ char *optheory [] =
    NULL,
    NULL,
    "answers",
+   "distinct",
    /* Generating */
    NULL,
    NULL,
    NULL,
    NULL,
    NULL,
+   NULL,
+   NULL,
+   NULL,
    /* Others */
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   /* HO inferences */
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
+   NULL,
    NULL,
    NULL,
    NULL
@@ -111,7 +164,9 @@ char *opstatus [] =
 {
    NULL,
    NULL,
+   "NA",
    /* Simplifying */
+   "thm",
    "thm",
    "thm",
    "thm",
@@ -132,7 +187,11 @@ char *opstatus [] =
    "esa",
    "thm",
    "thm",
+   "thm",
    /* Generating */
+   "thm",
+   "thm",
+   "thm",
    "thm",
    "thm",
    "thm",
@@ -141,6 +200,27 @@ char *opstatus [] =
    /* Others */
    "thm",
    NULL,
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   /* HO */
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
+   "thm",
    "thm"
 };
 
@@ -254,7 +334,7 @@ PStack_p derived_get_derivation(Derived_p derived)
 //
 /----------------------------------------------------------------------*/
 
-long get_clauseform_id(DerivationCodes op, int select, void* clauseform)
+long get_clauseform_id(DerivationCode op, int select, void* clauseform)
 {
    long id = -1;
    Clause_p   clause;
@@ -314,7 +394,8 @@ long get_clauseform_id(DerivationCodes op, int select, void* clauseform)
 //
 /----------------------------------------------------------------------*/
 
-char* tstp_get_clauseform_id(DerivationCodes op, int select,
+
+char* tstp_get_clauseform_id(DerivationCode op, int select,
                              void* clauseform)
 {
    static char result[30];
@@ -442,7 +523,7 @@ bool DerivedInProof(Derived_p derived)
 
 /*-----------------------------------------------------------------------
 //
-// Function: DerivedMarkProof()
+// Function: DerivedSetInProof()
 //
 //   Mark a derived cell as a proof cell.
 //
@@ -479,6 +560,32 @@ void DerivedSetInProof(Derived_p derived, bool in_proof)
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: DerivedCollectFCodes()
+//
+//   Collect all f_codes from the logical clause/formula into
+//   *tree. Return number of new entries found.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+long DerivedCollectFCodes(Derived_p derived, NumTree_p *tree)
+{
+   if(derived->clause)
+   {
+      return ClauseCollectFCodes(derived->clause, tree);
+   }
+   else
+   {
+      return TermCollectFCodes(derived->formula->tformula, tree);
+   }
+}
+
+
 
 /*-----------------------------------------------------------------------
 //
@@ -487,33 +594,30 @@ void DerivedSetInProof(Derived_p derived, bool in_proof)
 //   Push the derivation items (op-code and suitable number of
 //   arguments) onto the derivation stack.
 //
-// Global Variables: BuildProofObject
+// Global Variables:
 //
 // Side Effects    : May allocate new derivation stack.
 //
 /----------------------------------------------------------------------*/
 
-void ClausePushDerivation(Clause_p clause, DerivationCodes op,
+void ClausePushDerivation(Clause_p clause, DerivationCode op,
                           void* arg1, void* arg2)
 {
-   if(BuildProofObject)
+   assert(clause);
+   assert(op);
+
+   CLAUSE_ENSURE_DERIVATION(clause);
+   assert(DCOpHasCnfArg1(op)||DCOpHasFofArg1(op)||!arg1);
+   assert(DCOpHasCnfArg2(op)||DCOpHasFofArg2(op)||!arg2);
+   assert(DCOpHasCnfArg1(op)||!DCOpHasCnfArg2(op));
+
+   PStackPushInt(clause->derivation, op);
+   if(arg1)
    {
-      assert(clause);
-      assert(op);
-
-      CLAUSE_ENSURE_DERIVATION(clause);
-      assert(DCOpHasCnfArg1(op)||DCOpHasFofArg1(op)||!arg1);
-      assert(DCOpHasCnfArg2(op)||DCOpHasFofArg2(op)||!arg2);
-      assert(DCOpHasCnfArg1(op)||!DCOpHasCnfArg2(op));
-
-      PStackPushInt(clause->derivation, op);
-      if(arg1)
+      PStackPushP(clause->derivation, arg1);
+      if(arg2)
       {
-         PStackPushP(clause->derivation, arg1);
-         if(arg2)
-         {
-            PStackPushP(clause->derivation, arg2);
-         }
+         PStackPushP(clause->derivation, arg2);
       }
    }
 }
@@ -521,12 +625,12 @@ void ClausePushDerivation(Clause_p clause, DerivationCodes op,
 
 /*-----------------------------------------------------------------------
 //
-// Function: ClausePushDerivation()
+// Function: ClausePushACResDerivation()
 //
 //   Push the derivation items (op-code and suitable number of
 //   arguments) onto the derivation stack.
 //
-// Global Variables: BuildProofObject
+// Global Variables:
 //
 // Side Effects    : May allocate new derivation stack.
 //
@@ -534,16 +638,13 @@ void ClausePushDerivation(Clause_p clause, DerivationCodes op,
 
 void ClausePushACResDerivation(Clause_p clause, Sig_p sig)
 {
-   if(BuildProofObject)
-   {
-      assert(clause);
+   assert(clause);
 
-      CLAUSE_ENSURE_DERIVATION(clause);
+   CLAUSE_ENSURE_DERIVATION(clause);
 
-      PStackPushInt(clause->derivation, DCACRes);
-      PStackPushInt(clause->derivation, PStackGetSP(sig->ac_axioms));
-      /* printf("Pushed: %d\n", PStackGetSP(sig->ac_axioms)); */
-   }
+   PStackPushInt(clause->derivation, DCACRes);
+   PStackPushInt(clause->derivation, PStackGetSP(sig->ac_axioms));
+   /* printf("Pushed: %d\n", PStackGetSP(sig->ac_axioms)); */
 }
 
 /*-----------------------------------------------------------------------
@@ -553,36 +654,33 @@ void ClausePushACResDerivation(Clause_p clause, Sig_p sig)
 //   Push the derivation items (op-code and suitable number of
 //   arguments) onto the derivation stack.
 //
-// Global Variables: BuildProofObject
+// Global Variables:
 //
 // Side Effects    : May allocate new derivation stack.
 //
 /----------------------------------------------------------------------*/
 
-void WFormulaPushDerivation(WFormula_p form, DerivationCodes op,
+void WFormulaPushDerivation(WFormula_p form, DerivationCode op,
                             void* arg1, void* arg2)
 {
-   if(BuildProofObject)
+   assert(form);
+   assert(op);
+
+   if(!form->derivation)
    {
-      assert(form);
-      assert(op);
+      form->derivation = PStackVarAlloc(3);
+   }
+   assert(DCOpHasCnfArg1(op)||DCOpHasFofArg1(op)||!arg1);
+   assert(DCOpHasCnfArg2(op)||DCOpHasFofArg2(op)||!arg2);
+   assert(DCOpHasCnfArg1(op)||!DCOpHasCnfArg2(op));
 
-      if(!form->derivation)
+   PStackPushInt(form->derivation, op);
+   if(arg1)
+   {
+      PStackPushP(form->derivation, arg1);
+      if(arg2)
       {
-         form->derivation = PStackVarAlloc(3);
-      }
-      assert(DCOpHasCnfArg1(op)||DCOpHasFofArg1(op)||!arg1);
-      assert(DCOpHasCnfArg2(op)||DCOpHasFofArg2(op)||!arg2);
-      assert(DCOpHasCnfArg1(op)||!DCOpHasCnfArg2(op));
-
-      PStackPushInt(form->derivation, op);
-      if(arg1)
-      {
-         PStackPushP(form->derivation, arg1);
-         if(arg2)
-         {
-            PStackPushP(form->derivation, arg2);
-         }
+         PStackPushP(form->derivation, arg2);
       }
    }
 }
@@ -668,8 +766,6 @@ bool ClauseIsDummyFOFQuote(Clause_p clause)
 }
 
 
-
-
 /*-----------------------------------------------------------------------
 //
 // Function: ClauseDerivFindFirst()
@@ -753,10 +849,10 @@ long DerivStackExtractParents(PStack_p derivation,
                               PStack_p res_clauses,
                               PStack_p res_formulas)
 {
-   PStackPointer i, sp;
+   PStackPointer i, sp, j;
    long res = 0;
    long numarg1 = 0;
-   DerivationCodes op;
+   DerivationCode op;
 
    assert(res_clauses);
    assert(res_formulas);
@@ -805,9 +901,9 @@ long DerivStackExtractParents(PStack_p derivation,
          }
          if(op==DCACRes)
          {
-            for(sp = 0; sp<numarg1; sp++)
+            for(j = 0; j<numarg1; j++)
             {
-               PStackPushP(res_clauses, PStackElementP(sig->ac_axioms,sp));
+               PStackPushP(res_clauses, PStackElementP(sig->ac_axioms, j));
             }
          }
       }
@@ -838,10 +934,10 @@ long DerivStackExtractOptParents(PStack_p derivation,
                                  PStack_p res_clauses,
                                  PStack_p res_formulas)
 {
-   PStackPointer i, sp;
+   PStackPointer i, sp, j;
    long res = 0;
    long numarg1 = 0;
-   DerivationCodes op;
+   DerivationCode op;
    Clause_p   cparent;
    WFormula_p fparent;
 
@@ -856,6 +952,7 @@ long DerivStackExtractOptParents(PStack_p derivation,
       while(i<sp)
       {
          op = PStackElementInt(derivation, i);
+         //printf("i=%ld, sp=%ld, op=%u (%u), args=%X\n",i, sp,op%255,DOVarRename,op>>8);
          i++;
          if(DCOpHasCnfArg1(op))
          {
@@ -876,6 +973,7 @@ long DerivStackExtractOptParents(PStack_p derivation,
          else if(DCOpHasNumArg1(op))
          {
             numarg1 = PStackElementInt(derivation, i);
+            //printf("Numarg1: %ld\n", numarg1);
             i++;
          }
          if(DCOpHasCnfArg2(op))
@@ -900,9 +998,12 @@ long DerivStackExtractOptParents(PStack_p derivation,
          }
          if(op==DCACRes)
          {
-            for(sp = 0; sp<numarg1; sp++)
+            //printf("ACRes: Numarg1: %ld\n", numarg1);
+            for(j = 0; j<numarg1; j++)
             {
-               PStackPushP(res_clauses, PStackElementP(sig->ac_axioms,sp));
+               //printf("j=:%ld\n", j);
+               PStackPushP(res_clauses, PStackElementP(sig->ac_axioms, j));
+               //printf("OK\n");
             }
          }
       }
@@ -929,7 +1030,7 @@ void DerivStackCountSearchInferences(PStack_p derivation,
                                      unsigned long *simplifying_count)
 {
    PStackPointer i, sp;
-   DerivationCodes op;
+   DerivationCode op;
 
    if(derivation)
    {
@@ -1004,6 +1105,65 @@ Derived_p DerivedAlloc(void)
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: DerivationStackPCLPrint()
+//
+//   Print a very short description of the derivation for debug
+//   purposes.
+//
+// Global Variables: -
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void DerivationDebugPrint(FILE* out, PStack_p derivation)
+{
+   if(derivation)
+   {
+      PStackPointer sp = PStackGetSP(derivation);
+      PStackPointer i  = 0;
+      DerivationCode op;
+      while(i<sp)
+      {
+         op = PStackElementInt(derivation, i);
+         i++;
+         if(DCOpHasArg1(op))
+         {
+            if(DCOpHasCnfArg1(op))
+            {
+               DBG_PRINT(out, "[", ClausePrintDBG(out, PStackElementP(derivation, i)), "]");
+            }
+            else if(DCOpHasFofArg1(op))
+            {
+               WFormula_p f = PStackElementP(derivation, i);
+               DBG_PRINT(out, "[", WFormulaTSTPPrint(stderr, f, true, true), "]");
+            }
+            i++;
+         }
+         if(DCOpHasArg2(op))
+         {
+            if(DCOpHasCnfArg2(op))
+            {
+               DBG_PRINT(out, "[", ClausePrintDBG(out, PStackElementP(derivation, i)), "]");
+            }
+            else if(DCOpHasFofArg2(op))
+            {
+               WFormula_p f = PStackElementP(derivation, i);
+               DBG_PRINT(out, "[", WFormulaTSTPPrint(stderr, f, true, true), "]");
+            }
+            i++;
+         }
+         fprintf(out, "<%s%s>", opids[DPOpGetOpCode(op)], i==sp?"":",");
+      }
+   }
+   else
+   {
+      fprintf(out, " - ");
+   }
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -1020,13 +1180,15 @@ Derived_p DerivedAlloc(void)
 void DerivationStackPCLPrint(FILE* out, Sig_p sig, PStack_p derivation)
 {
    PStack_p subexpr_stack;
+   PStack_p arg_stack;
    PStackPointer i, j, sp, ac_limit;
-   DerivationCodes op;
+   DerivationCode op;
    Clause_p        ax;
 
    if(derivation)
    {
       subexpr_stack = PStackAlloc();
+      arg_stack     = PStackAlloc();
 
       /* Find the beginnings of the subexpressions */
       sp = PStackGetSP(derivation);
@@ -1060,6 +1222,9 @@ void DerivationStackPCLPrint(FILE* out, Sig_p sig, PStack_p derivation)
          case DCIntroDef:
                fprintf(out, "%s", "introduced");
                break;
+         case DCCnfAddArg:
+               PStackPushP(arg_stack, PStackElementP(derivation, i+1));
+               break;
          default:
                fprintf(out, "%s(", opids[DPOpGetOpCode(op)]);
                break;
@@ -1071,42 +1236,51 @@ void DerivationStackPCLPrint(FILE* out, Sig_p sig, PStack_p derivation)
       {
          i = PStackElementInt(subexpr_stack, sp);
          op = PStackElementInt(derivation, i);
-         if(DCOpHasParentArg1(op))
+         if(op != DCCnfAddArg)
          {
-            if(i!=0)
+            if(DCOpHasParentArg1(op))
             {
-               fprintf(out, ", ");
-            }
-            fprintf(out, "%ld",
-                    get_clauseform_id(op, 1, PStackElementP(derivation, i+1)));
-            if(DCOpHasParentArg2(op))
-            {
-               fprintf(out, ", %ld",
-                       get_clauseform_id(op, 2, PStackElementP(derivation, i+2)));
-            }
-         }
-         switch(op)
-         {
-         case DCCnfQuote:
-         case DCFofQuote:
-               break;
-         case DCIntroDef:
-               break;
-         case DCACRes:
-               ac_limit = PStackElementInt(derivation, i+1);
-               for(j=0; j<ac_limit; j++)
+               if(i!=0)
                {
-                  ax = PStackElementP(sig->ac_axioms, j);
-                  fprintf(out, ", %ld", ax->ident);
+                  fprintf(out, ", ");
                }
-               fprintf(out, ")");
-               break;
-         default:
-               fprintf(out, ")");
-               break;
+               fprintf(out, "%ld",
+                       get_clauseform_id(op, 1, PStackElementP(derivation, i+1)));
+               if(DCOpHasParentArg2(op))
+               {
+                  fprintf(out, ", %ld",
+                          get_clauseform_id(op, 2, PStackElementP(derivation, i+2)));
+               }
+            }
+            while(!PStackEmpty(arg_stack))
+            {
+               ax = PStackPopP(arg_stack);
+               fprintf(out, ", %ld", ax->ident);
+            }
+            switch(op)
+            {
+            case DCCnfQuote:
+            case DCFofQuote:
+                  break;
+            case DCIntroDef:
+                  break;
+            case DCACRes:
+                  ac_limit = PStackElementInt(derivation, i+1);
+                  for(j=0; j<ac_limit; j++)
+                  {
+                     ax = PStackElementP(sig->ac_axioms, j);
+                     fprintf(out, ", %ld", ax->ident);
+                  }
+                  fprintf(out, ")");
+                  break;
+            default:
+                  fprintf(out, ")");
+                  break;
+            }
          }
       }
       /* Cleanup */
+      PStackFree(arg_stack);
       PStackFree(subexpr_stack);
    }
 }
@@ -1130,13 +1304,15 @@ void DerivationStackPCLPrint(FILE* out, Sig_p sig, PStack_p derivation)
 void DerivationStackTSTPPrint(FILE* out, Sig_p sig, PStack_p derivation)
 {
    PStack_p subexpr_stack;
+   PStack_p arg_stack;
    PStackPointer i, j, sp, ac_limit;
-   DerivationCodes op, opc;
+   DerivationCode op, opc;
    Clause_p        ax;
 
    if(derivation)
    {
       subexpr_stack = PStackAlloc();
+      arg_stack     = PStackAlloc();
 
       /* Find the beginnings of the subexpressions */
       sp = PStackGetSP(derivation);
@@ -1171,6 +1347,9 @@ void DerivationStackTSTPPrint(FILE* out, Sig_p sig, PStack_p derivation)
          case DCIntroDef:
                fprintf(out, "%s", opids[DPOpGetOpCode(op)]);
                break;
+         case DCCnfAddArg:
+               PStackPushP(arg_stack, PStackElementP(derivation, i+1));
+               break;
          default:
                fprintf(out, "inference(%s,[status(%s)],[",
                        opids[opc],
@@ -1185,50 +1364,59 @@ void DerivationStackTSTPPrint(FILE* out, Sig_p sig, PStack_p derivation)
          i = PStackElementInt(subexpr_stack, sp);
          op  = PStackElementInt(derivation, i);
          opc = DPOpGetOpCode(op);
-         if(DCOpHasParentArg1(op))
+         if(op != DCCnfAddArg)
          {
-            if(i!=0)
+            if(DCOpHasParentArg1(op))
             {
-               fprintf(out, ", ");
+               if(i!=0)
+               {
+                  fprintf(out, ", ");
+               }
+               fprintf(out, "%s",
+                       tstp_get_clauseform_id(op, 1, PStackElementP(derivation, i+1)));
+               if(DCOpHasParentArg2(op))
+               {
+                  fprintf(out, ", %s",
+                          tstp_get_clauseform_id(op, 2, PStackElementP(derivation, i+2)));
+               }
             }
-            fprintf(out, "%s",
-                    tstp_get_clauseform_id(op, 1, PStackElementP(derivation, i+1)));
-            if(DCOpHasParentArg2(op))
+            while(!PStackEmpty(arg_stack))
             {
-               fprintf(out, ", %s",
-                       tstp_get_clauseform_id(op, 2, PStackElementP(derivation, i+2)));
+               ax = PStackPopP(arg_stack);
+               fprintf(out, ", c_0_%ld", ax->ident);
             }
-         }
-         switch(op)
-         {
-         case DCCnfQuote:
-         case DCFofQuote:
-               break;
-         case DCIntroDef:
-               break;
-         case DCACRes:
-               ac_limit = PStackElementInt(derivation, i+1);
-               for(j=0; j<ac_limit; j++)
-               {
-                  ax = PStackElementP(sig->ac_axioms, j);
-                  fprintf(out, ", c_0_%ld", ax->ident);
-               }
-               if(optheory[opc])
-               {
-                  fprintf(out, ", theory(%s)",optheory[opc]);
-               }
-               fprintf(out, "])");
-               break;
-         default:
-              if(optheory[opc])
-               {
-                  fprintf(out, ", theory(%s)",optheory[opc]);
-               }
-               fprintf(out, "])");
-               break;
+            switch(op)
+            {
+            case DCCnfQuote:
+            case DCFofQuote:
+                  break;
+            case DCIntroDef:
+                  break;
+            case DCACRes:
+                  ac_limit = PStackElementInt(derivation, i+1);
+                  for(j=0; j<ac_limit; j++)
+                  {
+                     ax = PStackElementP(sig->ac_axioms, j);
+                     fprintf(out, ", c_0_%ld", ax->ident);
+                  }
+                  if(optheory[opc])
+                  {
+                     fprintf(out, ", theory(%s)",optheory[opc]);
+                  }
+                  fprintf(out, "])");
+                  break;
+            default:
+                  if(optheory[opc])
+                  {
+                     fprintf(out, ", theory(%s)",optheory[opc]);
+                  }
+                  fprintf(out, "])");
+                  break;
+            }
          }
       }
       /* Cleanup */
+      PStackFree(arg_stack);
       PStackFree(subexpr_stack);
    }
 }
@@ -1400,9 +1588,9 @@ char* DerivedDotNodeColour(Derived_p derived)
          {
          case CPTypeConjecture:
          case CPTypeNegConjecture:
-            return DerivedGetDerivstack(derived)?node_blue:node_axblue;
+               return DerivedGetDerivstack(derived)?node_blue:node_axblue;
          default:
-            return DerivedGetDerivstack(derived)?node_green:node_axgreen;
+               return DerivedGetDerivstack(derived)?node_green:node_axgreen;
          }
       }
    }
@@ -1556,7 +1744,7 @@ void DerivedDotPrint(FILE* out, Sig_p sig, Derived_p derived,
       }
       else
       {
-         fprintf(out, "c%ld", derived->formula->ident);
+         fprintf(out, "%s", WFormulaGetId(derived->formula));
       }
    }
    if(print_derivation >= POGraph2)
@@ -1571,10 +1759,10 @@ void DerivedDotPrint(FILE* out, Sig_p sig, Derived_p derived,
          fprintf(out, ",\\n");
          ClauseSourceInfoPrintTSTP(out, info);
       }
-   }
-   if(print_derivation >= POGraph1)
-   {
-      fprintf(out, ").\n");
+      if(print_derivation >= POGraph1)
+      {
+         fprintf(out, ").");
+      }
    }
    fprintf(out, "\"]\n");
 
@@ -1635,7 +1823,7 @@ bool DerivedIsEvalGC(Derived_p derived)
 bool DerivStackIndicatesInitialClause(PStack_p deriv)
 {
    PStackPointer i, sp;
-   DerivationCodes op;
+   DerivationCode op;
 
    if(!deriv)
    {
@@ -1695,11 +1883,12 @@ Derivation_p DerivationAlloc(Sig_p sig)
 {
    Derivation_p handle = DerivationCellAlloc();
 
-   handle->sig           = sig;
-   handle->ordered       = false;
-   handle->deriv         = NULL;
-   handle->roots         = PStackAlloc();
-   handle->ordered_deriv = PStackAlloc();
+   handle->sig            = sig;
+   handle->ordered        = false;
+   handle->has_conjecture = false;
+   handle->deriv          = NULL;
+   handle->roots          = PStackAlloc();
+   handle->ordered_deriv  = PStackAlloc();
 
    handle->clause_step_count        = 0;
    handle->formula_step_count       = 0;
@@ -1866,7 +2055,8 @@ long DerivationExtract(Derivation_p derivation, PStack_p root_clauses)
 //
 //   Go through the derivation, marking all proof steps. Assumes that
 //   derivation->roots provides (direct or indirect) access to all
-//   proof steps.
+//   proof steps. Sets derivation->has_conjecture if a conjecture-type
+//   clause or formula is in the proof tree.
 //
 // Global Variables: -
 //
@@ -1912,6 +2102,10 @@ long DerivationMarkProofSteps(Derivation_p derivation)
          while(!PStackEmpty(parent_clauses))
          {
             clause = PStackPopP(parent_clauses);
+            if(ClauseIsConjecture(clause))
+            {
+               derivation->has_conjecture = true;
+            }
             newnode = DerivationGetDerived(derivation, clause, NULL);
             if(!DerivedInProof(newnode))
             {
@@ -1922,6 +2116,10 @@ long DerivationMarkProofSteps(Derivation_p derivation)
          while(!PStackEmpty(parent_formulas))
          {
             form = PStackPopP(parent_formulas);
+            if(FormulaIsConjecture(form))
+            {
+               derivation->has_conjecture = true;
+            }
             newnode = DerivationGetDerived(derivation, NULL, form);
             if(!DerivedInProof(newnode))
             {
@@ -1934,6 +2132,7 @@ long DerivationMarkProofSteps(Derivation_p derivation)
    PStackFree(parent_clauses);
    PStackFree(parent_formulas);
    PStackFree(stack);
+
 
    return proof_steps;
 }
@@ -2176,6 +2375,35 @@ void DerivationAnalyse(Derivation_p derivation)
    }
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: DerivationCollectFCodes()
+//
+//   Collect all f_codes from derivation into tree.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+long DerivationCollectFCodes(Derivation_p derivation, NumTree_p *tree)
+{
+   PStackPointer sp;
+   Derived_p     handle;
+   long          res = 0;
+
+   if(!derivation->ordered)
+   {
+      DerivationTopoSort(derivation);
+   }
+   for(sp=0; sp<PStackGetSP(derivation->ordered_deriv); sp++)
+   {
+      handle = PStackElementP(derivation->ordered_deriv, sp);
+      res += DerivedCollectFCodes(handle, tree);
+   }
+   return res;
+}
 
 
 /*-----------------------------------------------------------------------
@@ -2190,14 +2418,13 @@ void DerivationAnalyse(Derivation_p derivation)
 //
 /----------------------------------------------------------------------*/
 
-void DerivationPrint(FILE* out, Derivation_p derivation, char* frame)
+void DerivationPrint(FILE* out, Derivation_p derivation)
 {
    PStackPointer sp;
    Derived_p     node;
 
    assert(derivation->ordered);
 
-   fprintf(out, "# SZS output start %s\n", frame);
    for(sp=PStackGetSP(derivation->ordered_deriv)-1; sp>=0; sp--)
    {
       node = PStackElementP(derivation->ordered_deriv, sp);
@@ -2210,12 +2437,11 @@ void DerivationPrint(FILE* out, Derivation_p derivation, char* frame)
             DerivedTSTPPrint(out, derivation->sig, node);
             break;
       default:
-            fprintf(out, "# Output format not implemented.");
+            fprintf(out, COMCHAR" Output format not implemented.");
             break;
       }
       fprintf(out, "\n");
    }
-   fprintf(out, "# SZS output end %s\n", frame);
 }
 
 
@@ -2266,6 +2492,72 @@ void DerivationDotPrint(FILE* out, Derivation_p derivation,
 
 /*-----------------------------------------------------------------------
 //
+// Function: DerivationPrintConditional()
+//
+//   Print a derivation and its statistics, based on the selected
+//   inputs.
+//
+// Global Variables: -
+//
+// Side Effects    : Output, memory operations
+//
+/----------------------------------------------------------------------*/
+
+void DerivationPrintConditional(FILE* out, char* status, Derivation_p derivation,
+                                Sig_p sig, ProofOutput print_derivation,
+                                bool print_analysis)
+{
+   if(print_derivation == POList)
+   {
+      fprintf(out, COMCHAR" SZS output start %s\n", status);
+      if(sig->typed_symbols)
+      {
+         NumTree_p symbols = NULL;
+         PTree_p types = NULL;
+
+         DerivationCollectFCodes(derivation, &symbols);
+         SigFCodesCollectTypes(sig, symbols, &types);
+         TypeBankPrintSelectedSortDefs(out, sig->type_bank, types);
+         SigPrintTypeDeclsTSTPSelective(out, sig, &symbols);
+         NumTreeFree(symbols);
+         PTreeFree(types);
+      }
+      DerivationPrint(GlobalOut, derivation);
+      fprintf(out, COMCHAR" SZS output end %s\n", status);
+   }
+   else if(print_derivation >= POGraph1)
+   {
+      DerivationDotPrint(GlobalOut, derivation, print_derivation);
+   }
+   DerivationAnalyse(derivation);
+   if(print_analysis)
+   {
+      fprintf(GlobalOut, COMCHAR" Proof object total steps             : %lu\n",
+              derivation->clause_step_count+derivation->formula_step_count);
+      fprintf(GlobalOut, COMCHAR" Proof object clause steps            : %lu\n",
+              derivation->clause_step_count);
+      fprintf(GlobalOut, COMCHAR" Proof object formula steps           : %lu\n",
+              derivation->formula_step_count);
+      fprintf(GlobalOut, COMCHAR" Proof object conjectures             : %lu\n",
+              derivation->clause_conjecture_count+derivation->formula_conjecture_count);
+      fprintf(GlobalOut, COMCHAR" Proof object clause conjectures      : %lu\n",
+              derivation->clause_conjecture_count);
+      fprintf(GlobalOut, COMCHAR" Proof object formula conjectures     : %lu\n",
+              derivation->formula_conjecture_count);
+      fprintf(GlobalOut, COMCHAR" Proof object initial clauses used    : %lu\n",
+              derivation->initial_clause_count);
+      fprintf(GlobalOut, COMCHAR" Proof object initial formulas used   : %lu\n",
+              derivation->initial_formula_count);
+      fprintf(GlobalOut, COMCHAR" Proof object generating inferences   : %lu\n",
+              derivation->generating_inf_count);
+      fprintf(GlobalOut, COMCHAR" Proof object simplifying inferences  : %lu\n",
+              derivation->simplifying_inf_count);
+   }
+}
+
+
+/*-----------------------------------------------------------------------
+//
 // Function: DerivationComputeAndPrint()
 //
 //   Compute, print, and discard a derivation.
@@ -2280,42 +2572,17 @@ void DerivationComputeAndPrint(FILE* out, char* status, PStack_p root_clauses,
                                Sig_p sig, ProofOutput print_derivation,
                                bool print_analysis)
 {
+   assert(sizeof(opids) / sizeof(char*) == sizeof(optheory) / sizeof(char*));
+   assert(sizeof(opids) / sizeof(char*) == sizeof(opstatus) / sizeof(char*));
+
    Derivation_p derivation = DerivationCompute(root_clauses, sig);
 
-   if(print_derivation == POList)
-   {
-      DerivationPrint(GlobalOut, derivation, status);
-   }
-   else if(print_derivation >= POGraph1)
-   {
-      DerivationDotPrint(GlobalOut, derivation, print_derivation);
-   }
-   DerivationAnalyse(derivation);
-   if(print_analysis)
-   {
-      fprintf(GlobalOut, "# Proof object total steps             : %lu\n",
-              derivation->clause_step_count+derivation->formula_step_count);
-      fprintf(GlobalOut, "# Proof object clause steps            : %lu\n",
-              derivation->clause_step_count);
-      fprintf(GlobalOut, "# Proof object formula steps           : %lu\n",
-              derivation->formula_step_count);
-      fprintf(GlobalOut, "# Proof object conjectures             : %lu\n",
-              derivation->clause_conjecture_count+derivation->formula_conjecture_count);
-      fprintf(GlobalOut, "# Proof object clause conjectures      : %lu\n",
-              derivation->clause_conjecture_count);
-      fprintf(GlobalOut, "# Proof object formula conjectures     : %lu\n",
-              derivation->formula_conjecture_count);
-      fprintf(GlobalOut, "# Proof object initial clauses used    : %lu\n",
-              derivation->initial_clause_count);
-      fprintf(GlobalOut, "# Proof object initial formulas used   : %lu\n",
-              derivation->initial_formula_count);
-      fprintf(GlobalOut, "# Proof object generating inferences   : %lu\n",
-              derivation->generating_inf_count);
-      fprintf(GlobalOut, "# Proof object simplifying inferences  : %lu\n",
-              derivation->simplifying_inf_count);
-   }
+   DerivationPrintConditional(out, status, derivation, sig,
+                              print_derivation, print_analysis);
+
    DerivationFree(derivation);
 }
+
 
 
 

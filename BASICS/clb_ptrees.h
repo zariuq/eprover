@@ -1,10 +1,10 @@
 /*-----------------------------------------------------------------------
 
-File  : clb_ptrees.h
+  File  : clb_ptrees.h
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Data structures for the efficient management of pointer
   sets. I substituted this SPLAY tree version as it consumes less
@@ -18,13 +18,9 @@ Contents
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Changes
 
-<1> Thu Sep 25 02:36:58 MET DST 1997
-    New
-<2> Wed Jan 27 17:05:13 MET 1999
-    Moved over to D. Sleators splay trees. You can find the old code
-    in clb_ptrees_avl.[ch] at the moment.
+  Created: Thu Sep 25 02:36:58 MET DST 1997
 
 -----------------------------------------------------------------------*/
 
@@ -78,7 +74,7 @@ typedef struct ptreecell
 #define PGreater(p1,p2) ((uintptr_t)(p1))> ((uintptr_t)(p2))
 #define PLesser(p1,p2)  ((uintptr_t)(p1))< ((uintptr_t)(p2))
 
-static  __inline__ int PCmpFun(void* p1, void*p2);
+static  inline int PCmpFun(const void* p1, const void*p2);
 PTree_p PTreeCellAllocEmpty(void);
 void    PTreeFree(PTree_p junk);
 PTree_p PTreeInsert(PTree_p *root, PTree_p newnode);
@@ -99,7 +95,10 @@ void*   PTreeSharedElement(PTree_p *tree1, PTree_p tree2);
 PTree_p PTreeIntersection(PTree_p tree1, PTree_p tree2);
 long    PTreeDestrIntersection(PTree_p *tree1, PTree_p tree2);
 PTree_p PTreeCopy(PTree_p tree1);
+bool    PTreeEquiv(PTree_p t1, PTree_p t2);
+bool    PTreeIsSubset(PTree_p sub, PTree_p *super);
 
+void    PTreeVisitInOrder(PTree_p t, void (*visitor)(void*, void*), void* arg);
 
 AVL_TRAVERSE_DECLARATION(PTree, PTree_p)
 #define PTreeTraverseExit(stack) PStackFree(stack)
@@ -118,7 +117,7 @@ AVL_TRAVERSE_DECLARATION(PTree, PTree_p)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ int PCmpFun(void* p1, void*p2)
+static inline int PCmpFun(const void* p1, const void*p2)
 {
    return ((uintptr_t)p1 > (uintptr_t)p2) - ((uintptr_t)p1 < (uintptr_t)p2);
 }
@@ -129,8 +128,3 @@ static __inline__ int PCmpFun(void* p1, void*p2)
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

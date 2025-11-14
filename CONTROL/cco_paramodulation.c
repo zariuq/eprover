@@ -22,6 +22,7 @@ Changes
 -----------------------------------------------------------------------*/
 
 #include "cco_paramodulation.h"
+#include <cte_ho_csu.h>
 
 
 
@@ -45,7 +46,7 @@ Changes
 // Function: sim_paramod_q()
 //
 //   Given frompos (instantiated) and pm_type, determine wether to use
-//   normal or simultaneous paramodulation.
+//   normal, simultaneous or super-simultaneois paramodulation.
 //
 // Global Variables: -
 //
@@ -53,36 +54,41 @@ Changes
 //
 /----------------------------------------------------------------------*/
 
-static bool sim_paramod_q(OCB_p ocb, ClausePos_p frompos, ParamodulationType pm_type)
+static ParamodulationType sim_paramod_q(OCB_p ocb, ClausePos_p frompos,
+                                        ParamodulationType pm_type)
 {
-   bool res;
+   ParamodulationType res = ParamodPlain;
    Term_p max_side, rep_side;
 
    switch(pm_type)
    {
    case ParamodPlain:
-         res = false;
          break;
-   case ParamodAlwaysSim:
-         res = true;
+   case ParamodSim:
+   case ParamodSuperSim:
+         res = pm_type;
          break;
    case ParamodOrientedSim:
-         res = EqnIsOriented(frompos->literal);
+         res = EqnIsOriented(frompos->literal)?ParamodSim:ParamodPlain;
+         break;
+   case ParamodOrientedSuperSim:
+         res = EqnIsOriented(frompos->literal)?ParamodSuperSim:ParamodPlain;
          break;
    case ParamodDecreasingSim:
          max_side = ClausePosGetSide(frompos);
          rep_side = ClausePosGetOtherSide(frompos);
-         res = TOGreater(ocb, max_side, rep_side, DEREF_ALWAYS, DEREF_ALWAYS);
+         res = TOGreater(ocb, max_side, rep_side, DEREF_ALWAYS, DEREF_ALWAYS)?
+            ParamodSim:ParamodPlain;
          break;
    case ParamodSizeDecreasingSim:
          max_side = ClausePosGetSide(frompos);
          rep_side = ClausePosGetOtherSide(frompos);
          /* This should probably be instantiated weight... */
-         res = (TermStandardWeight(max_side)>TermStandardWeight(rep_side));
+         res = (TermStandardWeight(max_side)>TermStandardWeight(rep_side))?
+            ParamodSim:ParamodPlain;
          break;
    default:
          assert(false && "Unknown paramodulation type");
-         res = true;
          break;
    }
    return res;
@@ -107,18 +113,26 @@ static Clause_p variable_paramod(TB_p bank, OCB_p ocb, ClausePos_p from,
 {
    Clause_p paramod = NULL;
 
-   if(sim_paramod_q(ocb, from, pm_type))
+   switch(sim_paramod_q(ocb, from, pm_type))
    {
-      paramod = ClauseOrderedSimParamod(bank, ocb, from, into,
+   case ParamodSim:
+         paramod = ClauseOrderedSimParamod(bank, ocb, from, into,
+                                           freshvars);
+         *inf = inf_sim_paramod;
+         break;
+   case ParamodSuperSim:
+         paramod = ClauseOrderedSuperSimParamod(bank, ocb, from, into,
+                                                freshvars);
+         *inf = inf_sim_paramod;
+         break;
+   case ParamodPlain:
+         paramod = ClauseOrderedParamod(bank, ocb, from, into,
                                         freshvars);
-      *inf = inf_sim_paramod;
-
-   }
-   else
-   {
-      paramod = ClauseOrderedParamod(bank, ocb, from, into,
-                                     freshvars);
-      *inf = inf_paramod;
+         *inf = inf_paramod;
+         break;
+   default:
+         assert(false && "Unexpected paramodulation type");
+         break;
 
    }
    return paramod;
@@ -141,9 +155,6 @@ static Clause_p variable_paramod(TB_p bank, OCB_p ocb, ClausePos_p from,
 static void update_clause_info(Clause_p child,
                                Clause_p parent1, Clause_p parent2)
 {
-   child->parent1 = parent1;
-   ClauseRegisterChild(parent1, child);
-
    child->proof_size  = parent1->proof_size+parent2->proof_size+1;
    child->proof_depth = MAX(parent1->proof_depth, parent2->proof_depth)+1;
    ClauseSetTPTPType(child, ClauseQueryTPTPType(parent1));
@@ -154,12 +165,10 @@ static void update_clause_info(Clause_p child,
 
    if(parent1!=parent2)
    {
-      child->parent2 = parent2;
       ClauseSetTPTPType(child,
                         TPTPTypesCombine(
                            ClauseQueryTPTPType(parent1),
                            ClauseQueryTPTPType(parent2)));
-      ClauseRegisterChild(parent2, child);
    }
 }
 
@@ -188,7 +197,7 @@ static void update_clause_info(Clause_p child,
 static long compute_into_pm_pos_clause(ParamodInfo_p pminfo,
                                        ClauseTPos_p into_clause_pos,
                                        ClauseSet_p store,
-                                       bool sim_pm)
+                                       ParamodulationType pm_type)
 {
    long res = 0;
    PStack_p iterstack;
@@ -233,23 +242,28 @@ static long compute_into_pm_pos_clause(ParamodInfo_p pminfo,
                                pminfo->into->literals,
                                pminfo->into_pos->literal))))
       {
-         /* printf("# compute_into_pm_pos_clause\n");  */
-         clause = ClauseParamodConstruct(pminfo, sim_pm);
+         /* printf(COMCHAR" compute_into_pm_pos_clause\n");  */
+         clause = ClauseParamodConstruct(pminfo, pm_type);
          if(clause)
          {
             ClauseSetInsert(store, clause);
             res++;
             update_clause_info(clause, pminfo->into, pminfo->new_orig);
             DocClauseCreationDefault(clause,
-                                     sim_pm?inf_sim_paramod:inf_paramod,
+                                     pm_type==ParamodPlain?inf_paramod:inf_sim_paramod,
                                      pminfo->into,
                                      pminfo->new_orig);
-            ClausePushDerivation(clause,  sim_pm?DCSimParamod:DCParamod,
+            DerivationCode dc = pm_type==ParamodPlain?DCParamod:DCSimParamod;
+            if(pminfo->subst_is_ho)
+            {
+               dc = DPSetIsHO(dc);
+            }
+            ClausePushDerivation(clause, dc,
                                  pminfo->into, pminfo->new_orig);
          }
       }
       ClausePosFree(pminfo->into_pos);
-      if(clause && sim_pm)
+      if(clause && pm_type!=ParamodPlain)
       {
          break;
       }
@@ -279,23 +293,21 @@ long compute_pos_into_pm_term(ParamodInfo_p pminfo,
                               SubtermOcc_p into_clauses,
                               ClauseSet_p store)
 {
-   long             res = 0;
-   PStack_p         iterstack;
-   PObjTree_p       cell;
-   Subst_p          subst = SubstAlloc();
-   Term_p           max_side, rep_side;
-   bool             sim_pm;
+   long               res = 0;
+   PStack_p           iterstack;
+   PObjTree_p         cell;
+   Subst_p            subst = SubstAlloc();
+   Term_p             max_side, rep_side;
+   ParamodulationType sim_pm;
 
    /*printf("\n@i %ld\n", DebugCount); */
-   if(SubstComputeMgu(olterm, into_clauses->term, subst))
+   CSUIterator_p unif_iter =
+      CSUIterInit(olterm, into_clauses->term, subst, pminfo->bank);
+   while(NextCSUElement(unif_iter))
    {
-      /* Check from-clause ordering constraints */
-      /* printf("# Mgu into:\n");
-      SubstPrint(stdout, subst, pminfo->bank->sig, DEREF_ALWAYS);
-      printf("\n"); */
-
       max_side = ClausePosGetSide(pminfo->from_pos);
       rep_side = ClausePosGetOtherSide(pminfo->from_pos);
+      pminfo->subst_is_ho = SubstHasHOBinding(subst);
 
       if((EqnIsOriented(pminfo->from_pos->literal) ||
           !TOGreater(pminfo->ocb, rep_side, max_side, DEREF_ALWAYS,
@@ -317,6 +329,7 @@ long compute_pos_into_pm_term(ParamodInfo_p pminfo,
          PTreeTraverseExit(iterstack);
       }
    }
+   CSUIterDestroy(unif_iter);
    SubstDelete(subst);
    return res;
 }
@@ -425,7 +438,7 @@ static long compute_from_pm_pos_clause(ParamodInfo_p pminfo,
    NumTree_p cell;
    Term_p    lside, rside;
    Clause_p  clause;
-   bool      sim_pm;
+   ParamodulationType pm_type;
 
    pminfo->from = from_clause_pos->clause;
 
@@ -441,7 +454,7 @@ static long compute_from_pm_pos_clause(ParamodInfo_p pminfo,
          break;
       }
       pminfo->from_pos  = UnpackClausePos(cell->key, pminfo->from);
-      sim_pm = sim_paramod_q(pminfo->ocb, pminfo->from_pos, type);
+      pm_type = sim_paramod_q(pminfo->ocb, pminfo->from_pos, type);
       lside = ClausePosGetSide(pminfo->from_pos);
       rside = ClausePosGetOtherSide(pminfo->from_pos);
 
@@ -452,19 +465,24 @@ static long compute_from_pm_pos_clause(ParamodInfo_p pminfo,
                                       pminfo->from->literals,
                                       pminfo->from_pos->literal)))
       {
-         /* printf("# compute_from_pm_pos_clause\n");  */
-         clause = ClauseParamodConstruct(pminfo, sim_pm);
+         /* printf(COMCHAR" compute_from_pm_pos_clause\n");  */
+         clause = ClauseParamodConstruct(pminfo, pm_type);
          if(clause)
          {
             ClauseSetInsert(store, clause);
             res++;
             update_clause_info(clause, pminfo->from, pminfo->new_orig);
             DocClauseCreationDefault(clause,
-                                     sim_pm?inf_sim_paramod:inf_paramod,
+                                     pm_type?inf_sim_paramod:inf_paramod,
                                      pminfo->new_orig,
                                      pminfo->from);
-            ClausePushDerivation(clause,  sim_pm?DCSimParamod:DCParamod,
-                                    pminfo->new_orig, pminfo->from);
+            DerivationCode dc = pm_type?DCSimParamod:DCParamod;
+            if(pminfo->subst_is_ho)
+            {
+               dc = DPSetIsHO(dc);
+            }
+            ClausePushDerivation(clause, dc,
+                                 pminfo->new_orig, pminfo->from);
          }
       }
       ClausePosFree(pminfo->from_pos);
@@ -509,15 +527,13 @@ long compute_pos_from_pm_term(ParamodInfo_p pminfo,
    Term_p           max_side, min_side;
 
    /*printf("\n@f %ld\n", DebugCount); */
-   if(SubstComputeMgu(olterm, from_clauses->term, subst))
+   CSUIterator_p unif_iter =
+      CSUIterInit(olterm, from_clauses->term, subst, pminfo->bank);
+   while(NextCSUElement(unif_iter))
    {
-      /* Check into-clause ordering constraints */
-      /* printf("# Mgu from:\n");
-      SubstPrint(stdout, subst, pminfo->bank->sig, DEREF_ALWAYS);
-      printf("\n"); */
-
       max_side = ClausePosGetSide(pminfo->into_pos);
       min_side = ClausePosGetOtherSide(pminfo->into_pos);
+      pminfo->subst_is_ho = SubstHasHOBinding(subst);
 
       if((EqnIsOriented(pminfo->into_pos->literal) ||
           !TOGreater(pminfo->ocb, min_side, max_side, DEREF_ALWAYS,
@@ -543,6 +559,7 @@ long compute_pos_from_pm_term(ParamodInfo_p pminfo,
          PTreeTraverseExit(iterstack);
       }
    }
+   CSUIterDestroy(unif_iter);
    SubstDelete(subst);
    return res;
 }
@@ -683,7 +700,6 @@ long ComputeClauseClauseParamodulants(TB_p bank, OCB_p ocb, Clause_p
       if(paramod)
       {
     paramod_count++;
-    paramod->parent1 = parent_alias;
     paramod->proof_size  =
        parent_alias->proof_size+with->proof_size+1;
     paramod->proof_depth = MAX(parent_alias->proof_depth,
@@ -693,17 +709,12 @@ long ComputeClauseClauseParamodulants(TB_p bank, OCB_p ocb, Clause_p
     ClauseSetProp(paramod,
              ClauseGiveProps(parent_alias, CPIsSOS)|
              ClauseGiveProps(with, CPIsSOS));
-    ClauseRegisterChild(parent_alias, paramod);
     if(parent_alias!=with)
     {
-       paramod->parent2 = with;
-
        ClauseSetTPTPType(paramod,
                TPTPTypesCombine(
              ClauseQueryTPTPType(paramod),
              ClauseQueryTPTPType(with)));
-
-       ClauseRegisterChild(with, paramod);
     }
     DocClauseCreationDefault(paramod, inf_type, with,
               parent_alias);
@@ -735,7 +746,6 @@ long ComputeClauseClauseParamodulants(TB_p bank, OCB_p ocb, Clause_p
     if(paramod)
     {
        paramod_count++;
-       paramod->parent1 = with;
        paramod->proof_size  =
           parent_alias->proof_size+with->proof_size+1;
        paramod->proof_depth = MAX(parent_alias->proof_depth,
@@ -745,15 +755,12 @@ long ComputeClauseClauseParamodulants(TB_p bank, OCB_p ocb, Clause_p
        ClauseSetProp(paramod,
            ClauseGiveProps(parent_alias, CPIsSOS)|
            ClauseGiveProps(with, CPIsSOS));
-       ClauseRegisterChild(with, paramod);
        if(parent_alias!=with)
        {
-          paramod->parent2 = parent_alias;
           ClauseSetTPTPType(paramod,
              TPTPTypesCombine(
                 ClauseQueryTPTPType(paramod),
                 ClauseQueryTPTPType(parent_alias)));
-          ClauseRegisterChild(parent_alias, paramod);
        }
        DocClauseCreationDefault(paramod, inf_type, parent_alias, with);
             ClausePushDerivation(clause,

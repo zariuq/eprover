@@ -1,22 +1,49 @@
 /*-----------------------------------------------------------------------
 
-File  : che_prefixweight.c
+  File  : che_prefixweight.c
 
-Author: could be anyone
+  Author: Stephan Schulz, yan
 
-Contents
+  Contents
  
-  Auto generated. Your comment goes here ;-).
+  Iplementation of conjecture term prefix weight (Pref) from 
+  [CICM'16/Sec.3].
+  
+  Syntax
+   
+  ConjectureTermPrefixWeight(
+   prio,      // priority function
+   varnorm,   // variable normalization:
+              // 0: universal variable, 
+              // 1: alhpa normalization
+   relterm,   // related terms: 
+              // 0: conjecture terms, 
+              // 1: conjecture subterms, 
+              // 2: conjecture subterms and top-level generalizations,
+              // 3: conjecture subterms and subterm generalizations. 
+   match,     // match weight (float)
+   miss,      // miss weight (float)
+   ext_style, // term extension style:
+              // 0: apply to literals and sum
+              // 1: apply to all subterms and sum
+              // 2: take the max of all subterms
+   maxtm,     // maximal term multiplier (float)
+   maxlm,     // maximal literal multiplier (float)
+   poslm)     // positive literal multiplier (float)
 
-  Copyright 2016 by the author.
-  This code is released under the GNU General Public Licence.
-  See the file COPYING in the main directory for details.
+  References
+
+  [CICM'16]: Jan Jakubův and Josef Urban: "Extending E Prover with 
+    Similarity Based Clause Selection Strategies", CICM, 2016.
+    https://doi.org/10.1007/978-3-319-42547-4_11
+
+  Copyright 1998-2018 by the author.
+  This code is released under the GNU General Public Licence and
+  the GNU Lesser General Public License.
+  See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Tue Mar  8 22:40:31 CET 2016
-    New
+  Created: Wed Nov  7 21:37:27 CET 2018
 
 -----------------------------------------------------------------------*/
 
@@ -64,7 +91,7 @@ static void prfx_insert_subterms(
    while (!PStackEmpty(stack))
    {
       subterm = PStackPopP(stack);
-      if(TermIsVar(subterm)) {
+      if(TermIsFreeVar(subterm)) {
          continue;
       }
       prfx_insert_term(tree,subterm,vars,var_norm);
@@ -126,21 +153,23 @@ static void prfx_init(PrefixWeightParam_p data)
       return;
    }
 
-   data->terms = PDTreeAlloc();
-   data->vars = VarBankAlloc(SortTableAlloc());
+   data->terms = PDTreeAlloc(data->proofstate->terms);
+   data->vars = VarBankAlloc(data->proofstate->signature->type_bank);
 
    // for each axiom ...
    anchor = data->proofstate->axioms->anchor;
    for (clause=anchor->succ; clause!=anchor; clause=clause->succ)
    {
-      if(ClauseQueryTPTPType(clause)!=CPTypeNegConjecture) {
+      if(ClauseQueryTPTPType(clause) != CPTypeNegConjecture) 
+      {
          continue;
       }
 
       // for each literal of a negated conjecture ...
       for (lit=clause->literals; lit; lit=lit->next)
       {
-         switch (data->rel_terms) {
+         switch (data->rel_terms) 
+         {
          case RTSConjectureTerms:
             prfx_insert_term(data->terms,lit->lterm,
                data->vars,data->var_norm);
@@ -175,10 +204,6 @@ static void prfx_init(PrefixWeightParam_p data)
          }
       }
    }
-
-#ifdef DEBUG_TERMWEIGHTS
-   PDTreeDotFile("eval-tree.dot",data->terms,data->proofstate->signature);
-#endif
 }
 
 static double prfx_term_weight(Term_p term, PrefixWeightParam_p data)
@@ -200,20 +225,67 @@ static double prfx_term_weight(Term_p term, PrefixWeightParam_p data)
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------
+//
+// Function: PrefixWeightParamAlloc()
+//
+//   Allocate new parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 PrefixWeightParam_p PrefixWeightParamAlloc(void)
 {
    PrefixWeightParam_p res = PrefixWeightParamCellAlloc();
 
    res->terms = NULL;
+   res->vars = NULL;
 
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: PrefixWeightParamFree()
+//
+//   Free the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 void PrefixWeightParamFree(PrefixWeightParam_p junk)
 {
+   if (junk->terms)
+   {
+      PDTreeFree(junk->terms);
+      junk->terms = NULL;
+   }
+   if (junk->vars) 
+   {
+      VarBankFree(junk->vars);
+      junk->vars = NULL;
+   }
    PrefixWeightParamCellFree(junk);
 }
  
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermPrefixWeightParse()
+//
+//   Parse parameters from a scanner.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureTermPrefixWeightParse(
    Scanner_p in,  
    OCB_p ocb, 
@@ -263,6 +335,18 @@ WFCB_p ConjectureTermPrefixWeightParse(
       pos_multiplier);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermPrefixWeightInit()
+//
+//   Initialize parameters cell and create WFCB.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureTermPrefixWeightInit(
    ClausePrioFun prio_fun, 
    OCB_p ocb,
@@ -300,30 +384,49 @@ WFCB_p ConjectureTermPrefixWeightInit(
       data);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermPrefixWeightCompute()
+//
+//   Compute the clause weight.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 double ConjectureTermPrefixWeightCompute(void* data, Clause_p clause)
 {
    double res;
    PrefixWeightParam_p local;
-   
+
    local = data;
    local->init_fun(data);
 
    ClauseCondMarkMaximalTerms(local->ocb, clause);
    res = ClauseTermExtWeight(clause, local->twe);
 
-#ifdef DEBUG_TERMWEIGHTS
-   fprintf(GlobalOut, "=%.2f: ", res);
-   ClausePrint(GlobalOut, clause, true);
-   fprintf(GlobalOut, "\n");
-#endif
-
    return res;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermPrefixWeightExit()
+//
+//   Clean up the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
 void ConjectureTermPrefixWeightExit(void* data)
 {
    PrefixWeightParam_p junk = data;
    
+   TermWeightExtensionFree(junk->twe);
    PrefixWeightParamFree(junk);
 }
 

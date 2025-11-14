@@ -127,6 +127,7 @@ char       *outname    = NULL;
 long       time_limit  = 10;
 char       *executable = NULL;
 ProverType prover      = EProver;
+bool       app_encode  = false;
 
 
 /*---------------------------------------------------------------------*/
@@ -174,7 +175,7 @@ int main(int argc, char* argv[])
    steps = 0;
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL, true);
       ScannerSetFormat(in, TPTPFormat);
       steps+=PCLProtParse(in, prot);
       CheckInpTok(in, NoToken);
@@ -185,7 +186,7 @@ int main(int argc, char* argv[])
    res = PCLProtCheck(prot,prover,executable,time_limit, &unchecked);
 
    fprintf(GlobalOut,
-         "# Successfully checked %ld of %ld steps (%ld unchecked): ",
+         COMCHAR" Successfully checked %ld of %ld steps (%ld unchecked): ",
          res, steps, unchecked);
 
    if(res==steps)

@@ -21,6 +21,8 @@
 
 #include "ccl_clauses.h"
 #include "ccl_tformulae.h"
+#include "cte_lambda.h"
+#include "ccl_clausesets.h"
 
 
 /*---------------------------------------------------------------------*/
@@ -94,58 +96,6 @@ static bool foundEqLitLater(OCB_p ocb, Eqn_p lits1, Eqn_p lits2)
    return false;
 }
 
-
-/*-----------------------------------------------------------------------
-//
-// Function: term_query_var_prop()
-//
-//   For all subterms with todo set check all variables for query,
-//   return true if one is found, false otherwise.
-//
-
-// Global Variables: -
-//
-// Side Effects    : Changes TPOpFlag
-//
-/----------------------------------------------------------------------*/
-
-static bool term_query_var_prop(Term_p term, TermProperties query,
-                                TermProperties todo)
-{
-   PStack_p stack = PStackAlloc();
-   bool     res = false;
-   int      i;
-
-   PStackPushP(stack, term);
-
-   while(!PStackEmpty(stack))
-   {
-      term = PStackPopP(stack);
-      if(TermCellIsAnyPropSet(term, todo))
-      {
-         TermCellDelProp(term, todo);
-         if(TermIsVar(term))
-         {
-            if(TermCellQueryProp(term, query))
-            {
-               res = true;
-               break;
-            }
-         }
-         else
-         {
-            for(i=0; i<term->arity; i++)
-            {
-               PStackPushP(stack, term->args[i]);
-            }
-         }
-      }
-   }
-   PStackFree(stack);
-   return res;
-}
-
-
 /*-----------------------------------------------------------------------
 //
 // Function: clause_copy_meta()
@@ -153,7 +103,7 @@ static bool term_query_var_prop(Term_p term, TermProperties query,
 //   Return a copy of the clause cell, but without literals.
 //
 // Global Variables: -
-//
+//w
 // Side Effects    : Memory operations
 //
 /----------------------------------------------------------------------*/
@@ -170,13 +120,11 @@ Clause_p clause_copy_meta(Clause_p clause)
    handle->properties  = clause->properties;
    handle->info        = NULL;
    handle->derivation  = NULL;
+   handle->feature_vec = NULL;
    handle->create_date = clause->create_date;
    handle->date        = clause->date;
    handle->proof_depth = clause->proof_depth;
    handle->proof_size  = clause->proof_size;
-   handle->children    = NULL;
-   handle->parent1     = NULL;
-   handle->parent2     = NULL;
    handle->pred        = NULL;
    handle->succ        = NULL;
    handle->watch_proof = clause->watch_proof;
@@ -184,6 +132,40 @@ Clause_p clause_copy_meta(Clause_p clause)
 
    return handle;
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: clause_collect_posneg_vars()
+//
+//   Collect all the variables in positive literals of clause in
+//   pos_vars, the ones of negative literals in neg_vars.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void clause_collect_posneg_vars(Clause_p clause,
+                                PTree_p *pos_vars,
+                                PTree_p *neg_vars)
+{
+   Eqn_p handle;
+
+   for(handle=clause->literals; handle; handle = handle->next)
+   {
+      if(EqnIsPositive(handle))
+      {
+         (void)EqnCollectVariables(handle, pos_vars);
+      }
+      else
+      {
+         (void)EqnCollectVariables(handle, neg_vars);
+      }
+   }
+}
+
 
 
 /*---------------------------------------------------------------------*/
@@ -284,9 +266,7 @@ Clause_p EmptyClauseAlloc(void)
    handle->date        = SysDateCreationTime();
    handle->proof_depth = 0;
    handle->proof_size  = 0;
-   handle->children    = NULL;
-   handle->parent1     = NULL;
-   handle->parent2     = NULL;
+   handle->feature_vec = NULL;
    handle->set         = NULL;
    handle->pred        = NULL;
    handle->succ        = NULL;
@@ -377,6 +357,37 @@ void ClauseRecomputeLitCounts(Clause_p clause)
          clause->neg_lit_no++;
       }
    }
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseIsTrivial()
+//
+//   Return true if the clause is trivial (because it has a trivial
+//   true literal or propositionally conflicting literals).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool ClauseIsTrivial(Clause_p clause)
+{
+   if(EqnListFindTrue(clause->literals))
+   {
+      return true;
+   }
+   if(clause->pos_lit_no && clause->neg_lit_no)
+   {
+      if(ClauseLiteralNumber(clause) > EQN_LIST_LONG_LIMIT)
+      {
+         return EqnLongListIsTrivial(clause->literals);
+      }
+      return EqnListIsTrivial(clause->literals);
+   }
+   return false;
 }
 
 
@@ -679,11 +690,14 @@ void ClauseFree(Clause_p junk)
    assert(!junk->set);
    EvalsFree(junk->evaluations);
    EqnListFree(junk->literals);
-   PTreeFree(junk->children);
    ClauseInfoFree(junk->info);
    if(junk->derivation)
    {
       PStackFree(junk->derivation);
+   }
+   if(junk->feature_vec)
+   {
+      FixedDArrayFree(junk->feature_vec);
    }
    ClauseCellFree(junk);
 }
@@ -749,10 +763,8 @@ bool ClauseIsSemEmpty(Clause_p clause)
 // Function: ClauseIsRangeRestricted()
 //
 //   Return true if clause is range-restricted, i.e. if all variables
-//   occuring in the tail also occur in the head.
-//
-//   Note that this is buggy for negative ground clauses at the
-//   moment!
+//   occuring in the tail (negative literals) also occur in the head
+//   (positive literals).
 //
 // Global Variables: -
 //
@@ -763,49 +775,29 @@ bool ClauseIsSemEmpty(Clause_p clause)
 
 bool ClauseIsRangeRestricted(Clause_p clause)
 {
-   Eqn_p    handle;
+   PTree_p pos_vars = NULL, neg_vars = NULL;
+   bool    res;
 
-   if(ClauseIsPositive(clause))
+   //printf("RR: "); ClausePrintAxiom(stdout, clause, true);
+   if(ClauseIsPositive(clause) || ClauseIsGround(clause))
    {
+      //printf("=> Ttrue\n");
       return true;
    }
    else if(ClauseIsNegative(clause))
    {
+      //printf("=> Tfalse ");
       return false;
    }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsNegative(handle))
-      {
-         TermSetProp(handle->lterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-         TermSetProp(handle->rterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         TermDelProp(handle->lterm, DEREF_NEVER, TPCheckFlag);
-         TermDelProp(handle->rterm, DEREF_NEVER, TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsNegative(handle))
-      {
-         if(term_query_var_prop(handle->lterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-         if(term_query_var_prop(handle->rterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-      }
-   }
-   return true;
+   clause_collect_posneg_vars(clause, &pos_vars, &neg_vars);
+
+   res = PTreeIsSubset(neg_vars, &pos_vars);
+
+   PTreeFree(pos_vars);
+   PTreeFree(neg_vars);
+
+   //printf("=> %s\n", res?"true":"false");
+   return res;
 }
 
 
@@ -814,8 +806,7 @@ bool ClauseIsRangeRestricted(Clause_p clause)
 // Function: ClauseIsAntiRangeRestricted()
 //
 //   Return true if clause is anti-range-restricted, i.e. if all
-//   variables occuring in the head also occur in the tail. This is
-//   buggy for positive ground clauses!
+//   variables occuring in the head also occur in the tail.
 //
 // Global Variables: -
 //
@@ -826,9 +817,10 @@ bool ClauseIsRangeRestricted(Clause_p clause)
 
 bool ClauseIsAntiRangeRestricted(Clause_p clause)
 {
-   Eqn_p    handle;
+   PTree_p pos_vars = NULL, neg_vars = NULL;
+   bool    res;
 
-   if(ClauseIsNegative(clause))
+   if(ClauseIsNegative(clause) || ClauseIsGround(clause))
    {
       return true;
    }
@@ -836,101 +828,15 @@ bool ClauseIsAntiRangeRestricted(Clause_p clause)
    {
       return false;
    }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         TermSetProp(handle->lterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-         TermSetProp(handle->rterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsNegative(handle))
-      {
-         TermDelProp(handle->lterm, DEREF_NEVER, TPCheckFlag);
-         TermDelProp(handle->rterm, DEREF_NEVER, TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         if(term_query_var_prop(handle->lterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-         if(term_query_var_prop(handle->rterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-      }
-   }
-   return true;
+
+   clause_collect_posneg_vars(clause, &pos_vars, &neg_vars);
+   res = PTreeIsSubset(pos_vars, &neg_vars);
+
+   PTreeFree(pos_vars);
+   PTreeFree(neg_vars);
+
+   return res;
 }
-
-
-/*-----------------------------------------------------------------------
-//
-// Function: ClauseIsTPTPRangeRestricted()
-//
-//   Return true if clause is range-restricted in the sense of the
-//   TPTP headers, i.e. all variables occuring in the head also occur
-//   in the tail. This fixes a bug from above....positive ground
-//   clauses are range-restricted in this sense!
-//
-// Global Variables: -
-//
-// Side Effects    : Changes TPOpFlag und TPCheckFlag in affected
-//                   term cells
-//
-/----------------------------------------------------------------------*/
-
-bool ClauseIsTPTPRangeRestricted(Clause_p clause)
-{
-   Eqn_p    handle;
-
-   if(ClauseIsNegative(clause))
-   {
-      return true;
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         TermSetProp(handle->lterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-         TermSetProp(handle->rterm, DEREF_NEVER,
-                     TPOpFlag|TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsNegative(handle))
-      {
-         TermDelProp(handle->lterm, DEREF_NEVER, TPCheckFlag);
-         TermDelProp(handle->rterm, DEREF_NEVER, TPCheckFlag);
-      }
-   }
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         if(term_query_var_prop(handle->lterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-         if(term_query_var_prop(handle->rterm, TPOpFlag, TPCheckFlag))
-         {
-            return false;
-         }
-      }
-   }
-   return true;
-}
-
 
 /*-----------------------------------------------------------------------
 //
@@ -938,9 +844,6 @@ bool ClauseIsTPTPRangeRestricted(Clause_p clause)
 //
 //   Return true if clause is strongly range-restricted, i.e. if
 //   exactly the same variables occur in the tail and in the head.
-//
-//   Note that this is buggy for positive and negative ground clauses
-//   at the moment!
 //
 // Global Variables: -
 //
@@ -951,18 +854,18 @@ bool ClauseIsTPTPRangeRestricted(Clause_p clause)
 
 bool ClauseIsStronglyRangeRestricted(Clause_p clause)
 {
-   Eqn_p     handle;
-   VarBank_p vars;
-   FunCode   i;
-   Term_p    current_var;
-   PStack_p  vars_stack;
+   PTree_p pos_vars = NULL, neg_vars = NULL;
+   bool res;
 
-   if(ClauseIsEmpty(clause))
+   //printf("StrongRR: "); ClausePrintAxiom(stdout, clause, true);
+   if(ClauseIsEmpty(clause) || ClauseIsGround(clause))
    {
+      //printf("=> Ttrue\n");
       return true;
    }
    else if(ClauseIsPositive(clause))
    {
+      //printf("=> Tfalse\n");
       return false;
    }
    else if(ClauseIsNegative(clause))
@@ -971,45 +874,14 @@ bool ClauseIsStronglyRangeRestricted(Clause_p clause)
    }
 
    assert(clause->literals);
-   vars = clause->literals->bank->vars;
 
-   VarBankVarsSetProp(vars, TPOpFlag|TPCheckFlag);
+   clause_collect_posneg_vars(clause, &pos_vars, &neg_vars);
+   res = PTreeEquiv(pos_vars, neg_vars);
 
-   for(handle=clause->literals; handle; handle = handle->next)
-   {
-      if(EqnIsPositive(handle))
-      {
-         TermDelProp(handle->lterm, DEREF_NEVER,
-                     TPCheckFlag);
-         TermDelProp(handle->rterm, DEREF_NEVER,
-                     TPCheckFlag);
-      }
-      if(EqnIsNegative(handle))
-      {
-         TermDelProp(handle->lterm, DEREF_NEVER,
-                     TPOpFlag);
-         TermDelProp(handle->rterm, DEREF_NEVER,
-                     TPOpFlag);
-      }
-   }
-
-   /* now check all variables of the clause */
-   vars_stack = PStackAlloc();
-   VarBankCollectVars(vars, vars_stack);
-
-   for(i=0; i < vars_stack->size; i++)
-   {
-      current_var = PStackElementP(vars_stack, i);
-      assert(current_var);
-      if(!EQUIV(TermCellQueryProp(current_var,TPOpFlag),
-                TermCellQueryProp(current_var,TPCheckFlag)))
-      {
-         PStackFree(vars_stack);
-         return false;
-      }
-   }
-   PStackFree(vars_stack);
-   return true;
+   PTreeFree(pos_vars);
+   PTreeFree(neg_vars);
+   //printf("=> %s\n", res?"true":"false");
+   return res;
 }
 
 
@@ -1035,6 +907,43 @@ EqnSide ClauseIsEqDefinition(Clause_p clause, int min_arity)
       return EqnIsDefinition(clause->literals, min_arity);
    }
    return NoSide;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseExtractHODefinition()
+//
+//   Given a
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void ClauseExtractHODefinition(Clause_p clause, EqnSide def_side, Term_p *lside, Term_p* rside)
+{
+   assert(clause);
+   assert(def_side == LeftSide || def_side == RightSide);
+   PStack_p vars = PStackAlloc();
+   const Eqn_p lit = clause->literals;
+   assert(lside != &(lit->lterm) && rside != &(lit->rterm));
+   Term_p def_term = def_side == LeftSide ? lit->lterm : lit->rterm;
+   for(int i=0; i<def_term->arity; i++)
+   {
+      assert(TermIsFreeVar(def_term->args[i]));
+      PStackPushP(vars, def_term->args[i]);
+   }
+   Term_p other_term = def_side == LeftSide ? lit->rterm : lit->lterm;
+   Term_p abstracted_term = AbstractVars(lit->bank, other_term, vars);
+   Term_p symbol = TermTopAlloc(def_term->f_code, 0);
+   symbol->type = abstracted_term->type;
+   assert(symbol->type == SigGetType(lit->bank->sig, symbol->f_code));
+   symbol = TBTermTopInsert(lit->bank, symbol);
+   PStackFree(vars);
+
+   *lside = symbol;
+   *rside = abstracted_term;
 }
 
 
@@ -1395,7 +1304,7 @@ void ClausePrintLOPFormat(FILE* out, Clause_p clause, bool fullterms)
 //
 //   Print a clause in the most canonical representation.
 //
-// Global Variables: TPTPFormatPrint
+// Global Variables: OutputFormat
 //
 // Side Effects    : Output
 //
@@ -1403,6 +1312,10 @@ void ClausePrintLOPFormat(FILE* out, Clause_p clause, bool fullterms)
 
 void ClausePrint(FILE* out, Clause_p clause, bool fullterms)
 {
+   if(out == stderr)
+   {
+      fprintf(stderr, "ClausePrint(stderr,...)\n");
+   }
 
    /* fprintf(out, "(%ld, %ld)", clause->proof_depth,
       clause->proof_size); */
@@ -1433,6 +1346,33 @@ void ClausePrint(FILE* out, Clause_p clause, bool fullterms)
    }
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ClausePrintDBG()
+//
+//   Print a clause in the form useful for debugging.
+//
+// Global Variables: OutputFormat
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void ClausePrintDBG(FILE* out, Clause_p clause)
+{
+   fprintf(out, "thf(cl%ld, plain, ",
+           clause->ident >= 0 ? clause->ident : clause->ident-LONG_MIN);
+   if(clause->literals)
+   {
+      EqnPrintDBG(out, clause->literals);
+      for(Eqn_p lit = clause->literals->next; lit; lit = lit->next)
+      {
+         DBG_PRINT(out, " | ", EqnPrintDBG(out, lit), "");
+      }
+   }
+   fprintf(out, " ).");
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -1440,7 +1380,7 @@ void ClausePrint(FILE* out, Clause_p clause, bool fullterms)
 //
 //   Print a clause in PCL format.
 //
-// Global Variables: TPTPFormatPrint
+// Global Variables: OutputFormat
 //
 // Side Effects    : Output
 //
@@ -1530,9 +1470,13 @@ void ClauseTSTPPrint(FILE* out, Clause_p clause, bool fullterms, bool complete)
    TFormula_p form = NULL;
 
    // quantify and print as TFF formula
-   if(!is_untyped)
+   if(!is_untyped && problemType == PROBLEM_FO)
    {
       kind = "tcf";
+   }
+   else if(problemType == PROBLEM_HO)
+   {
+      kind = "thf";
    }
 
    switch(ClauseQueryTPTPType(clause))
@@ -1578,7 +1522,7 @@ void ClauseTSTPPrint(FILE* out, Clause_p clause, bool fullterms, bool complete)
    }
    fprintf(out, "%s, ", typename);
 
-   if(is_untyped)
+   if(ClauseIsEmpty(clause) || (is_untyped && problemType != PROBLEM_HO))
    {
       ClauseTSTPCorePrint(out, clause, fullterms);
    }
@@ -1590,6 +1534,7 @@ void ClauseTSTPPrint(FILE* out, Clause_p clause, bool fullterms, bool complete)
       form = TFormulaClosure(clause->literals->bank, form, true);
 
       TFormulaTPTPPrint(out, clause->literals->bank, form, fullterms, false);
+      // TermPrintDbg(out, form, clause->literals->bank->sig, DEREF_NEVER);
       // handled by GC, no need to free
    }
 
@@ -1652,6 +1597,10 @@ FormulaProperties ClauseTypeParse(Scanner_p in, char *legal_types)
                 "axiom|definition|theorem"))
    {
       res = CPTypeAxiom;
+      if(problemType == PROBLEM_HO && TestInpId(in, "definition"))
+      {
+         res = res | CPIsLambdaDef;
+      }
    }
    else if(TestInpId(in, "question"))
    {
@@ -1780,6 +1729,7 @@ Clause_p ClauseParse(Scanner_p in, TB_p bank)
    else
    {
       concl = EqnListParse(in, bank, Semicolon);
+      //printf("Parsed EqnList\n");
       if(TestInpTok(in, Colon))
       {
          if(EqnListLength(concl)>1)
@@ -1892,6 +1842,7 @@ Clause_p ClausePCLParse(Scanner_p in, TB_p bank)
 void ClauseMarkMaximalTerms(OCB_p ocb, Clause_p clause)
 {
    EqnListOrient(ocb, clause->literals);
+   // printf("Litno: %d\n", ClauseLiteralNumber(clause));
    EqnListMaximalLiterals(ocb, clause->literals);
    ClauseSetProp(clause, CPIsOriented);
 }
@@ -1910,89 +1861,36 @@ void ClauseMarkMaximalTerms(OCB_p ocb, Clause_p clause)
 //
 /----------------------------------------------------------------------*/
 
-bool ClauseParentsAreSubset(Clause_p clause1, Clause_p clause2)
-{
-   bool sub1 = false, sub2 = false;
+/* bool ClauseParentsAreSubset(Clause_p clause1, Clause_p clause2) */
+/* { */
+/*    bool sub1 = false, sub2 = false; */
 
-   if(clause1->parent1)
-   {
-      if((clause1->parent1==clause2->parent1)||
-         (clause1->parent1==clause2->parent2))
-      {
-         sub1=true;
-      }
-   }
-   else
-   {
-      sub1=true;
-   }
-   if(clause1->parent2)
-   {
-      if((clause1->parent2==clause2->parent1)||
-         (clause1->parent2==clause2->parent2))
-      {
-         sub2=true;
-      }
-   }
-   else
-   {
-      sub2=true;
-   }
-   return sub1&&sub2;
-}
-
-
-/*-----------------------------------------------------------------------
-//
-// Function: ClauseDetachParents()
-//
-//   Discouple a clause from its parents, i.e. make the parents
-//   forget the clause and vice versa.
-//
-// Global Variables: -
-//
-// Side Effects    : Changes parens children-tree.
-//
-/----------------------------------------------------------------------*/
-
-void ClauseDetachParents(Clause_p clause)
-{
-   bool result;
-
-   if(clause->parent1)
-   {
-      result = PTreeDeleteEntry(&(clause->parent1->children), clause);
-      UNUSED(result); assert(result);
-      clause->parent1 = NULL;
-   }
-   if(clause->parent2)
-   {
-      result = PTreeDeleteEntry(&(clause->parent2->children), clause);
-      UNUSED(result); assert(result);
-      clause->parent2 = NULL;
-   }
-}
-
-
-/*-----------------------------------------------------------------------
-//
-// Function: ClauseRegisterChild()
-//
-//   Make child a child of clause. Clause already should be a parent
-//   to child!
-//
-// Global Variables: -
-//
-// Side Effects    : Changes clause->children
-//
-/----------------------------------------------------------------------*/
-
-void ClauseRegisterChild(Clause_p clause, Clause_p child)
-{
-   assert(child->parent1==clause || child->parent2==clause);
-
-   PTreeStore(&(clause->children), child);
-}
+/*    if(clause1->parent1) */
+/*    { */
+/*       if((clause1->parent1==clause2->parent1)|| */
+/*          (clause1->parent1==clause2->parent2)) */
+/*       { */
+/*          sub1=true; */
+/*       } */
+/*    } */
+/*    else */
+/*    { */
+/*       sub1=true; */
+/*    } */
+/*    if(clause1->parent2) */
+/*    { */
+/*       if((clause1->parent2==clause2->parent1)|| */
+/*          (clause1->parent2==clause2->parent2)) */
+/*       { */
+/*          sub2=true; */
+/*       } */
+/*    } */
+/*    else */
+/*    { */
+/*       sub2=true; */
+/*    } */
+/*    return sub1&&sub2; */
+/* } */
 
 
 /*-----------------------------------------------------------------------
@@ -2047,8 +1945,8 @@ void ClauseRemoveEvaluations(Clause_p clause)
 
 double ClauseWeight(Clause_p clause, double max_term_multiplier,
                     double max_literal_multiplier, double
-                    pos_multiplier, long vweight, long fweight, bool
-                    count_eq_encoding)
+                    pos_multiplier, long vweight, long fweight,
+                    double app_var_mult, bool count_eq_encoding)
 {
    Eqn_p  handle;
    double res = 0;
@@ -2057,7 +1955,7 @@ double ClauseWeight(Clause_p clause, double max_term_multiplier,
    {
       res += LiteralWeight(handle, max_term_multiplier,
                            max_literal_multiplier, pos_multiplier,
-                           vweight, fweight, count_eq_encoding);
+                           vweight, fweight, app_var_mult, count_eq_encoding);
    }
    return res;
 }
@@ -2079,7 +1977,8 @@ double ClauseWeight(Clause_p clause, double max_term_multiplier,
 double ClauseFunWeight(Clause_p clause, double max_term_multiplier,
                        double max_literal_multiplier, double
                        pos_multiplier, long vweight, long flimit,
-                       long *fweights, long default_fweight)
+                       long *fweights, long default_fweight, double app_var_mult,
+                       long *typefreqs)
 {
    Eqn_p  handle;
    double res = 0;
@@ -2089,17 +1988,33 @@ double ClauseFunWeight(Clause_p clause, double max_term_multiplier,
       res += LiteralFunWeight(handle, max_term_multiplier,
                               max_literal_multiplier, pos_multiplier,
                               vweight, flimit, fweights,
-                              default_fweight);
+                              default_fweight, app_var_mult,
+                              typefreqs);
    }
    return res;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseTermExtWeight()
+//
+//   Compute the weight of a clause as an extension of an arbitrary term
+//   weight function. Modifiers are applied, several extensions are
+//   supported (standard - sum literal/term weights, subterms - sum
+//   weights of all subterms, or take the maximum subterm weight).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
 double ClauseTermExtWeight(Clause_p clause, TermWeightExtension_p twe)
 {
    Eqn_p  lit;
    double res = 0;
 
-   for(lit = clause->literals; lit; lit = lit->next)
+   for (lit = clause->literals; lit; lit = lit->next)
    {
       res += LiteralTermExtWeight(lit, twe);
    }
@@ -2125,7 +2040,7 @@ double ClauseTermExtWeight(Clause_p clause, TermWeightExtension_p twe)
 double ClauseNonLinearWeight(Clause_p clause, double max_term_multiplier,
                              double max_literal_multiplier, double
                              pos_multiplier, long vlweight, long
-                             vweight, long fweight, bool
+                             vweight, long fweight, double app_var_mult, bool
                              count_eq_encoding)
 {
    Eqn_p  handle;
@@ -2135,7 +2050,7 @@ double ClauseNonLinearWeight(Clause_p clause, double max_term_multiplier,
    {
       res += LiteralNonLinearWeight(handle, max_term_multiplier,
                                     max_literal_multiplier, pos_multiplier,
-                                    vlweight, vweight, fweight,
+                                    vlweight, vweight, fweight, app_var_mult,
                                     count_eq_encoding);
 
    }
@@ -2161,7 +2076,8 @@ double ClauseSymTypeWeight(Clause_p clause, double
                            max_term_multiplier, double
                            max_literal_multiplier, double
                            pos_multiplier, long vweight, long
-                           fweight, long cweight, long pweight)
+                           fweight, long cweight, long pweight,
+                           double app_var_mult)
 {
    Eqn_p  handle;
    double res = 0;
@@ -2170,7 +2086,8 @@ double ClauseSymTypeWeight(Clause_p clause, double
    {
       res += LiteralSymTypeWeight(handle, max_term_multiplier,
                                   max_literal_multiplier, pos_multiplier,
-                                  vweight, fweight, cweight, pweight);
+                                  vweight, fweight, cweight, pweight,
+                                  app_var_mult);
    }
    return res;
 }
@@ -2217,7 +2134,8 @@ double ClauseStandardWeight(Clause_p clause)
 double ClauseOrientWeight(Clause_p clause, double
                           unorientable_literal_multiplier,
                           double max_literal_multiplier, double
-                          pos_multiplier, long vweight, long fweight, bool
+                          pos_multiplier, long vweight, long fweight,
+                          double app_var_mult, bool
                           count_eq_encoding)
 {
    Eqn_p  handle;
@@ -2227,6 +2145,7 @@ double ClauseOrientWeight(Clause_p clause, double
    {
       tmp = LiteralWeight(handle, 1, max_literal_multiplier,
                           pos_multiplier, vweight, fweight,
+                          app_var_mult,
                           count_eq_encoding);
       if(!EqnIsOriented(handle))
       {
@@ -2611,7 +2530,7 @@ long ClauseReturnFCodes(Clause_p clause, PStack_p f_codes)
    for(i=0; i<PStackGetSP(stack);i++)
    {
       t = PStackElementP(stack,i);
-      if(!TermIsVar(t))
+      if(!TermIsAnyVar(t))
       {
          if(!SigQueryFuncProp(sig, t->f_code, FPOpFlag))
          {
@@ -2659,6 +2578,122 @@ bool ClauseIsUntyped(Clause_p clause)
    }
    return true;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseQueryLiteral()
+//
+//   Return true if there is a literal that satisfies query_fun
+//   predicate
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool ClauseQueryLiteral(Clause_p clause, bool (*query_fun)(Eqn_p))
+{
+   for(Eqn_p lit = clause->literals; lit; lit = lit->next)
+   {
+      if(query_fun(lit))
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseRecognizeChoice()
+//
+//   If the clause is of the form ~P X | P (f P) it will recognize
+//   that f is a defined choice operatior, store f in choice_symbols
+//   map and return true.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+#define FAIL_ON(cond) if (cond) return false
+
+bool ClauseRecognizeChoice(IntMap_p choice_symbols_map, Clause_p cl)
+{
+   FAIL_ON(cl->pos_lit_no != 1);
+   FAIL_ON(cl->neg_lit_no != 1);
+
+   Eqn_p pos_lit =
+      EqnIsPositive(cl->literals) ? cl->literals : cl->literals->next;
+   Eqn_p neg_lit =
+      EqnIsNegative(cl->literals) ? cl->literals : cl->literals->next;
+   assert(EqnIsPositive(pos_lit));
+   assert(EqnIsNegative(neg_lit));
+
+   FAIL_ON(EqnIsEquLit(pos_lit));
+   FAIL_ON(EqnIsEquLit(neg_lit));
+
+   TB_p bank = pos_lit->bank;
+   Term_p neg_term =
+      BetaNormalizeDB(bank, LambdaEtaReduceDB(bank, neg_lit->lterm));
+   Term_p pos_term =
+      BetaNormalizeDB(bank, LambdaEtaReduceDB(bank, pos_lit->lterm));
+
+   FAIL_ON(!TermIsAppliedFreeVar(neg_term));
+   FAIL_ON(!TermIsAppliedFreeVar(pos_term));
+
+   FAIL_ON(neg_term->arity != 2);
+   FAIL_ON(!TermIsFreeVar(neg_term->args[1]));
+
+   Term_p p_var = neg_term->args[0];
+   FAIL_ON(pos_term->arity != 2);
+   FAIL_ON(pos_term->args[0] != p_var);
+
+   Term_p fp = pos_term->args[1];
+   FAIL_ON(fp->arity != 1);
+   FAIL_ON(fp->f_code <= bank->sig->internal_symbols);
+   FAIL_ON(fp->args[0] != p_var);
+   if(choice_symbols_map)
+   {
+      FAIL_ON(IntMapGetVal(choice_symbols_map, fp->f_code));
+   }
+
+   if(choice_symbols_map)
+   {
+      neg_lit->lterm = neg_term;
+      pos_lit->lterm = pos_term;
+      IntMapAssign(choice_symbols_map, fp->f_code, cl);
+   }
+   return true;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: ClauseCollectGroundTerms()
+//
+//   Add no-constant ground subterms of the terms in certain literals
+//   (positive and/or negative, as per the selection parameters) in
+//   the clause to result. If top_only is set, only add maximal (in
+//   the subterm relation sense) terms, otherwise add all non-constant
+//   ground terms. Returns number of terms newly added.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+long ClauseCollectGroundTerms(Clause_p clause, PTree_p *res, bool all_subterms,
+                              bool pos_lits, bool neg_lits)
+{
+
+   return EqnListCollectGroundTerms(clause->literals, res, all_subterms,
+                                    pos_lits, neg_lits);
+}
+
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */

@@ -1,28 +1,25 @@
 /*-----------------------------------------------------------------------
 
-File  : ctr_idx_fp.c
+  File  : ctr_idx_fp.c
 
-Author: Stephan Schulz (schulz@eprover.org)
+  Author: Stephan Schulz (schulz@eprover.org)
 
-Contents
+  Contents
 
   Compute and handle term fingerprints for indexing.
 
-  Copyright 2010 by the author.
+  Copyright 2010, 2018 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Wed Feb 24 01:28:18 EET 2010
-    New
+  Created:  Wed Feb 24 01:28:18 EET 2010
 
 -----------------------------------------------------------------------*/
 
 #include "cte_idx_fp.h"
-
+#include "cte_simpletypes.h"
 
 
 /*---------------------------------------------------------------------*/
@@ -99,14 +96,18 @@ static FPIndexFunction fp_index_funs[] =
 
 static void push_fcodes(PStack_p stack, Term_p t)
 {
-   if(TermIsVar(t))
+   if(TermIsFreeVar(t))
    {
       PStackPushInt(stack, ANY_VAR);
    }
    else
    {
       int i;
-      PStackPushInt(stack, t->f_code);
+      if(!TermIsPhonyApp(t))
+      {
+         PStackPushInt(stack, t->f_code);
+      }
+
       for(i=0; i<t->arity; i++)
       {
          push_fcodes(stack, t->args[i]);
@@ -120,7 +121,7 @@ static void push_fcodes(PStack_p stack, Term_p t)
 
 /*-----------------------------------------------------------------------
 //
-// Function: TermFPSample()
+// Function: TermFPSampleFO()
 //
 //   Sample the term at the position described by the optional
 //   arguments (encoding a (-1)-terminated position.
@@ -131,16 +132,14 @@ static void push_fcodes(PStack_p stack, Term_p t)
 //
 /----------------------------------------------------------------------*/
 
-FunCode TermFPSample(Term_p term, ...)
+FunCode TermFPSampleFO(Term_p term, va_list ap)
 {
-  va_list ap;
-  va_start(ap, term);
   int pos = 0;
   FunCode res = 0;
 
   for(pos = va_arg(ap, int); pos != -1;  pos = va_arg(ap, int))
   {
-     if(TermIsVar(term))
+     if(TermIsFreeVar(term))
      {
         res = BELOW_VAR;
         break;
@@ -154,12 +153,110 @@ FunCode TermFPSample(Term_p term, ...)
   }
   if(pos == -1)
   {
-     res = TermIsVar(term)?ANY_VAR:term->f_code;
+     res = TermIsFreeVar(term)?ANY_VAR:term->f_code;
   }
   va_end(ap);
 
   return res;
 }
+
+#ifdef ENABLE_LFHO
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermFPSampleHO()
+//
+//  For details see TermFPSampleFO(). It differs by supporting
+//  prefix matching/unification, where terms can have trailing arguments.
+//
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+FunCode TermFPSampleHO(Term_p term, va_list ap)
+{
+  int pos = 0;
+  FunCode res = 0;
+
+  for(pos = va_arg(ap, int); pos != -1;  pos = va_arg(ap, int))
+  {
+    while(TermIsLambda(term))
+    {
+      term = term->args[1];
+    }
+
+    if(TermIsTopLevelFreeVar(term))
+    {
+      res = BELOW_VAR;
+      break;
+    }
+
+    if(pos < term->arity)
+    {
+      term = term->args[pos];
+    }
+    else if(pos < term->arity + TypeGetMaxArity(term->type))
+    {
+      res = SIG_DB_LAMBDA_CODE;
+      break;
+    }
+    else
+    {
+      res = NOT_IN_TERM;
+      break;
+    }
+  }
+
+  if(pos == -1)
+  {
+     res = TermIsTopLevelFreeVar(term) ? ANY_VAR:
+            (TermIsTopLevelAnyVar(term) ? SIG_DB_LAMBDA_CODE :
+            term->f_code);
+  }
+  va_end(ap);
+
+  return res;
+}
+#endif
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermFPSample()
+//
+//   Based on problem type, chooses appropriate fingerprinting function.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+FunCode  TermFPSample(Term_p term, ...)
+{
+   va_list args;
+   va_start(args, term);
+
+   FunCode res;
+#ifdef ENABLE_LFHO
+   if(problemType == PROBLEM_HO)
+   {
+      res = TermFPSampleHO(term, args);
+   }
+   else
+   {
+#endif
+      res = TermFPSampleFO(term, args);
+#ifdef ENABLE_LFHO
+   }
+#endif
+
+   va_end(args);
+
+   return res;
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -176,14 +273,14 @@ FunCode TermFPSample(Term_p term, ...)
 //
 /----------------------------------------------------------------------*/
 
-FunCode TermFPFlexSample(Term_p term, IntOrP* *seq)
+FunCode TermFPFlexSampleFO(Term_p term, IntOrP* *seq)
 {
   FunCode res = 0;
   long pos;
 
   while((pos=(*seq)->i_val)!=-1)
   {
-     if(TermIsVar(term))
+     if(TermIsFreeVar(term))
      {
         res = BELOW_VAR;
         break;
@@ -198,7 +295,7 @@ FunCode TermFPFlexSample(Term_p term, IntOrP* *seq)
   }
   if(pos == -1)
   {
-     res = TermIsVar(term)?ANY_VAR:term->f_code;
+     res = TermIsFreeVar(term)?ANY_VAR:term->f_code;
   }
   else
   {
@@ -213,6 +310,95 @@ FunCode TermFPFlexSample(Term_p term, IntOrP* *seq)
   return res;
 }
 
+#ifdef ENABLE_LFHO
+/*-----------------------------------------------------------------------
+//
+// Function: TermFPFlexSampleHO()
+//
+//   Similar to TermFPFlexSample(), but supports HO fingerprinting.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+FunCode TermFPFlexSampleHO(Term_p term, IntOrP* *seq)
+{
+  FunCode res = 0;
+  long pos;
+
+  while((pos=(*seq)->i_val)!=-1)
+  {
+    while(TermIsLambda(term))
+    {
+      term = term->args[1];
+    }
+
+    if(TermIsTopLevelFreeVar(term))
+    {
+      res = BELOW_VAR;
+      break;
+    }
+    if(pos < term->arity)
+    {
+      term = term->args[pos];
+    }
+    else if(pos < term->arity + TypeGetMaxArity(term->type))
+    {
+      res = SIG_DB_LAMBDA_CODE;
+      break;
+    }
+    else
+    {
+      res = NOT_IN_TERM;
+      break;
+    }
+    (*seq)++;
+  }
+  
+  if(pos == -1)
+  {
+     res = TermIsTopLevelFreeVar(term) ? ANY_VAR:
+            (TermIsTopLevelAnyVar(term) ? SIG_DB_LAMBDA_CODE :
+            term->f_code);
+  }
+  else
+  {
+     /* Find the end of the position */
+     while((pos=(*seq)->i_val)!=-1)
+     {
+        (*seq)++;
+     }
+  }
+  /* We want to point beyond the end */
+  (*seq)++;
+  return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermFPFlexSample()
+//
+//   Based on problem type, chooses appropriate fingerprinting function.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+inline FunCode TermFPFlexSample(Term_p term, IntOrP* *seq)
+{
+   if(problemType == PROBLEM_HO)
+   {
+      return TermFPFlexSampleHO(term, seq);
+   }
+   else
+   {
+      return TermFPFlexSampleFO(term, seq);
+   }
+}
+
+#endif
 
 /*-----------------------------------------------------------------------
 //
@@ -789,16 +975,16 @@ void IndexFPPrint(FILE* out, IndexFP_p fp)
 
    if(limit>=2)
    {
-      fprintf(stdout, "<%ld", fp[1]);
+      fprintf(out, "<%ld", fp[1]);
       for(i=2; i<limit; i++)
       {
-         fprintf(stdout, ",%ld", fp[i]);
+         fprintf(out, ",%ld", fp[i]);
       }
-      fprintf(stdout, ">");
+      fprintf(out, ">");
    }
    else
    {
-      fprintf(stdout, "<>");
+      fprintf(out, "<>");
    }
 }
 
@@ -806,5 +992,3 @@ void IndexFPPrint(FILE* out, IndexFP_p fp)
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

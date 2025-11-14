@@ -43,7 +43,7 @@ Changes
 //
 // Function: init_fun_gen_cell()
 //
-//   Initi a FunGenCell for keeping track of occurances of f.
+//   Initi a FunGenCell for keeping track of occurrences of f.
 //
 // Global Variables: -
 //
@@ -235,18 +235,18 @@ static void compute_d_rel(GenDistrib_p      generality,
       for(i=0; i<PStackGetSP(sort_stack); i++)
       {
          gen = PStackElementP(sort_stack, i);
-         /* printf("generality(% ld)=%s: %ld\n",
-            i,
-            SigFindName(generality->sig, gen->f_code),
-            extract_generality(gen, gentype)); */
+         // fprintf(stderr, "generality(% ld)=%s: %ld\n",
+         //    i,
+         //    SigFindName(generality->sig, gen->f_code),
+         //    extract_generality(gen, gentype));
+
          if(extract_generality(gen, gentype)>gen_limit)
          {
             break;
          }
          PStackPushInt(res, gen->f_code);
       }
-      /* printf("Selected %d symbols including %ld\n",
-         PStackGetSP(res), PStackTopInt(res)); */
+      //printf("Selected %ld symbols including %ld\n", PStackGetSP(res), PStackTopInt(res));
    }
    PStackFree(sort_stack);
 }
@@ -347,7 +347,7 @@ void GenDistribSizeAdjust(GenDistrib_p gd, Sig_p sig)
 //
 // Function: GenDistribAddClause()
 //
-//   Add f_code occurances to dist.
+//   Add f_code occurrences to dist.
 //
 // Global Variables: -
 //
@@ -416,13 +416,17 @@ void GenDistribAddClauseSet(GenDistrib_p dist,
 
 void GenDistribAddFormula(GenDistrib_p dist,
                           WFormula_p form,
+                          bool trim,
                           short factor)
 {
    PStack_p symbol_stack = PStackAlloc();
+   Sig_p sig = form->terms->sig;
 
-   TermAddSymbolDistExist(form->tformula,
-                             dist->f_distrib,
-                             symbol_stack);
+   TermAddSymbolDistExist((FormulaIsConjecture(form) && trim) ?
+                          TermTrimImplications(sig, form->tformula) :
+                          form->tformula,
+                          dist->f_distrib,
+                          symbol_stack);
    gd_merge_single_res(dist, symbol_stack, factor);
 
    while(!PStackEmpty(symbol_stack))
@@ -447,6 +451,7 @@ void GenDistribAddFormula(GenDistrib_p dist,
 
 void GenDistribAddFormulaSet(GenDistrib_p dist,
                              FormulaSet_p set,
+                             bool trim,
                              short factor)
 {
    WFormula_p handle;
@@ -455,7 +460,7 @@ void GenDistribAddFormulaSet(GenDistrib_p dist,
        handle!=set->anchor;
        handle=handle->succ)
    {
-      GenDistribAddFormula(dist, handle, factor);
+      GenDistribAddFormula(dist, handle, trim, factor);
    }
 }
 
@@ -500,7 +505,7 @@ void GenDistribAddClauseSetStack(GenDistrib_p dist,
 /----------------------------------------------------------------------*/
 
 void GenDistribAddFormulaSetStack(GenDistrib_p dist, PStack_p stack,
-                                  PStackPointer start, short factor)
+                                  PStackPointer start, bool trim, short factor)
 {
    PStackPointer i;
    FormulaSet_p   handle;
@@ -508,14 +513,14 @@ void GenDistribAddFormulaSetStack(GenDistrib_p dist, PStack_p stack,
    for(i=start; i<PStackGetSP(stack); i++)
    {
       handle = PStackElementP(stack, i);
-      GenDistribAddFormulaSet(dist, handle, factor);
+      GenDistribAddFormulaSet(dist, handle, trim, factor);
    }
 }
 
 
 /*-----------------------------------------------------------------------
 //
-// Function: GenDistPrint()
+// Function: GenDistribPrint()
 //
 //   Print the symbol distribution.
 //
@@ -525,13 +530,22 @@ void GenDistribAddFormulaSetStack(GenDistrib_p dist, PStack_p stack,
 //
 /----------------------------------------------------------------------*/
 
-void GenDistPrint(FILE* out, GenDistrib_p dist)
+void GenDistribPrint(FILE* out, GenDistrib_p dist, long limit)
 {
    FunCode i;
+   long term_freq_total = 0,
+      fc_freq_total = 0;
 
    for(i=dist->sig->internal_symbols+1; i<dist->size; i++)
    {
-      fprintf(out, "# %-20s (%8ld = %8ld): %8ld  %8ld\n",
+      term_freq_total+= dist->dist_array[i].term_freq;
+      fc_freq_total  += dist->dist_array[i].fc_freq;
+   }
+   fprintf(out, COMCHAR" GenDist %p %ld %ld\n", dist, term_freq_total, fc_freq_total);
+
+   for(i=dist->sig->internal_symbols+1; i<MIN(dist->size,dist->sig->internal_symbols+limit); i++)
+   {
+      fprintf(out, COMCHAR" %-30s (%8ld = %8ld): %8ld  %8ld\n",
               SigFindName(dist->sig, i),
               i,
               dist->dist_array[i].f_code,
@@ -670,17 +684,20 @@ void FormulaComputeDRel(GenDistrib_p generality,
                         double benevolence,
                         long generosity,
                         WFormula_p form,
-                        PStack_p res)
+                        PStack_p res,
+                        bool trim_impl)
 {
    PStack_p      symbol_stack = PStackAlloc();
+   Sig_p sig = form->terms->sig;
 
-   /* memset(generality->f_distrib, 0, generality->size*sizeof(long)); */
-   TermAddSymbolDistExist(form->tformula,
-                             generality->f_distrib,
-                             symbol_stack);
+   // memset(generality->f_distrib, 0, generality->size*sizeof(long));
+   TermAddSymbolDistExist(FormulaIsConjecture(form) && trim_impl ?
+                          TermTrimImplications(sig,  form->tformula) : form->tformula,
+                          generality->f_distrib,
+                          symbol_stack);
 
-   /* printf("Symbolstack has %d elements\n",
-      PStackGetSP(symbol_stack)); */
+   //printf("Symbolstack has %ld elements\n", PStackGetSP(symbol_stack));
+   //fprintf(stdout, "sine(%s)=\n", WFormulaGetId(form));
    compute_d_rel(generality, gentype, benevolence, generosity, symbol_stack, res);
 
    while(!PStackEmpty(symbol_stack))
@@ -695,5 +712,3 @@ void FormulaComputeDRel(GenDistrib_p generality,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

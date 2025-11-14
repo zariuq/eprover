@@ -1,22 +1,13 @@
 #!/usr/bin/env python2.7
 
 import sys
+import os
 import re
 import string
+from e_option_parse import *
 
 pick_by_global_performance = True
 optimize_large_class_limit = 200
-
-white_space     = re.compile('\s+')
-trail_space     = re.compile('\s*$')
-arg_term        = re.compile('\s|$')
-full_comment    = re.compile('^#')
-dash            = re.compile('-')
-slash           = re.compile('/')
-match_heuristic = re.compile("-H'?\([^#]*\)'?")
-match_class     = re.compile('CLASS_[a-zA-Z-0-9]*$')
-eval_f_sep      = re.compile('\),')
-problem_ext     = re.compile('\.[a-z]*$')
 
 
 class StratPerf(object):
@@ -148,6 +139,11 @@ class ClassPerf(object):
                 res = i.getName()
         return res, solutions
 
+    def getSortedStrats(self):
+        l = []
+        for x in self.strats.values():
+            l.append(x)
+        return sorted(l, key=lambda x: x.getPerf())
 
 
 def print_dict_lines(dict):
@@ -244,7 +240,8 @@ def parse_prot_new(filename, stratname, prob_assoc, global_class, classdata):
                 classdata[prob_assoc[prob]].addProblem(stratname, prob, status, time)
                 global_class.addProblem(stratname, prob, status, time)
             except KeyError:
-                print "Unclassified problem ", prob
+                # print "Unclassified problem ", prob
+                pass
     p.close()
     return desc
 
@@ -261,9 +258,13 @@ def tuple_is_better2(t1,t2):
     tmpres = t1[0]>t2[0] or (t1[0]==t2[0] and t1[1]<t2[1])
     return tmpres
 
-def find_optimal_heuristic(classes, exclude):
-    res  = ""
-    eval = (-1.0,0.0)
+def find_optimal_heuristic(classes, exclude, default=None):
+    if default:
+        res = default
+        eval = eval_heuristic(classes, res)
+    else:
+        res  = ""
+        eval = (-1.0,0.0)
     for i in stratset.keys():
         if not i in exclude:
             tmp = eval_heuristic(classes, i)
@@ -312,583 +313,6 @@ def translate_class_list(cl, opt_res):
         pref = "       ||\n"
     return res[0:-1];
 
-def trans_heuristic_name(name):
-    tmp = re.sub('p[^_]*_', "", name);
-    tmp = re.sub(dash,"_", tmp)
-    tmp = re.sub('[.]csv',"", tmp)
-    return tmp
-
-
-def heuristic_define(name):
-    mr = match_heuristic.search(stratdesc[name])
-    if not mr:
-        raise RuntimeError, "No heuristic defined in " + name;
-    res= '"' + trans_heuristic_name(name) + ' = \\n"\n"'
-    tmp = stratdesc[name][mr.start()+2:mr.end()]
-    tmp = re.sub("'", "", tmp);
-    res=res+ re.sub(eval_f_sep,'),"\n" ',tmp) +'\\n"'
-
-    return res
-
-def extract_arg(line, mopt):
-    l = line[mopt.end():]
-    m = arg_term.search(l)
-    res = l[0:m.start()]
-
-    if res == "":
-        raise RuntimeError, "Argument to option in command line missing: "+line[mopt.start():]
-
-    return res
-
-match_ac_l      = re.compile(" --ac-handling=")
-match_acnag_l   = re.compile(" --ac-non-aggressive")
-match_litsel_s  = re.compile(" -W *")
-match_litsel_l  = re.compile(" --literal-selection-strategy=")
-match_op_l      = re.compile(" --select-on-processing-only")
-match_ipl_s     = re.compile(" -i")
-match_ipl_l     = re.compile(" --inherit-paramod-literals")
-match_ipg_s     = re.compile(" -j")
-match_ipg_l     = re.compile(" --inherit-goal-pm-literals")
-match_ipc_l     = re.compile(" --inherit-conjecture-pm-literals")
-match_pic_l     = re.compile(" --prefer-initial-clauses")
-match_split_l   = re.compile(" --split-clauses=")
-match_splitm_l  = re.compile(" --split-method=")
-match_splita_l  = re.compile(" --split-aggressive")
-match_splitr_l  = re.compile(" --split-reuse-defs")
-match_der_l     = re.compile(" --destructive-er")
-match_sder_l    = re.compile(" --strong-destructive-er")
-match_dera_l    = re.compile(" --destructive-er-aggressive")
-match_demod_s   = re.compile(" -F *")
-match_demod_l   = re.compile(" --forward_demod_level=")
-match_snm_l     = re.compile(" --selection-neg-min=")
-match_g_demod_s = re.compile(" --prefer-general-demodulators")
-match_g_demod_l = re.compile(" -g")
-match_unproc_s  = re.compile(" --simplify-with-unprocessed-units=")
-match_unproc_sd = re.compile(" --simplify-with-unprocessed-units")
-match_fcsr      = re.compile(" --forward-context-sr")
-match_fcsra     = re.compile(" --forward-context-sr-aggressive")
-match_bcsr      = re.compile(" --backward-context-sr")
-match_simul_pm  = re.compile("--simul-paramod");
-match_osimul_pm = re.compile("--oriented-simul-paramod");
-match_presat_ir = re.compile("--presat-simplify");
-match_sos_types = re.compile("--sos-uses-input-types");
-match_condense  = re.compile("--condense");
-match_condag    = re.compile("--condense-aggressive");
-
-
-
-def parse_control_info(line):
-    res = ""
-
-
-    #
-    # AC handling and misc. stuff
-    #
-    m = match_ac_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.ac_handling="+ac_handling[arg]+";\n"
-
-    m = match_acnag_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.ac_res_aggressive=false;\n"
-
-    m = match_pic_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.prefer_initial_clauses=true;\n"
-
-    m = match_unproc_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.unproc_simplify="+unproc_simpl[arg]+";\n"
-    else:
-        m = match_unproc_sd.search(line)
-        if m:
-            res = res+ "      control->heuristic_parms.unproc_simplify=TopLevelUnitSimplify;\n"
-
-    #
-    # Contextual simplify-reflect
-    #
-
-    m = match_fcsr.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.forward_context_sr = true;\n"
-
-    m = match_fcsra.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.forward_context_sr = true;\n"
-        res = res+ "      control->heuristic_parms.forward_context_sr_aggressive = true;\n"
-
-    m = match_bcsr.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.backward_context_sr = true;\n"
-
-    #
-    # Literal selection parameters
-    #
-    m = match_litsel_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.selection_strategy="+selstrat[arg]+";\n"
-
-    m = match_litsel_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.selection_strategy="+selstrat[arg]+";\n"
-
-    m = match_op_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.select_on_proc_only=true;\n"
-
-    m = match_ipl_s.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.inherit_paramod_lit=true;\n"
-
-    m = match_ipl_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.inherit_paramod_lit=true;\n"
-
-    m = match_ipg_s.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.inherit_goal_pm_lit=true;\n"
-
-    m = match_ipg_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.inherit_goal_pm_lit=true;\n"
-
-    m = match_ipc_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.inherit_conj_pm_lit=true;\n"
-
-    m = match_snm_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.neg_lit_sel_min="+arg+";\n"
-
-    #
-    # Splitting parameters
-    #
-    m = match_split_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.split_clauses="+arg+";\n"
-
-    m = match_splitm_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.split_method="+arg+";\n"
-
-    m = match_splita_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.split_aggressive=true;\n"
-
-    m = match_splitr_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.split_fresh_defs=false;\n"
-
-    #
-    # Destructive equality resolution parameters
-    #
-    m = match_der_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.er_varlit_destructive=true;\n"
-
-    m = match_sder_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.er_strong_destructive=true;\n"
-        res = res+ "      control->heuristic_parms.er_varlit_destructive=true;\n"
-
-    m = match_dera_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.er_aggressive=true;\n"
-
-    #
-    # Rewriting parameters
-    #
-    m = match_demod_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.forward_demod="+arg+";\n"
-
-    m = match_demod_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      control->heuristic_parms.forward_demod="+arg+";\n"
-
-    m = match_g_demod_s.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.prefer_general=true;\n"
-
-    m = match_g_demod_l.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.prefer_general=true;\n"
-
-    #
-    # Paramodulation
-    #
-    m = match_simul_pm.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.pm_type=ParamodAlwaysSim;\n"
-
-    m = match_osimul_pm.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.pm_type=ParamodOrientedSim;\n"
-
-    #
-    # Presaturation simplification
-    #
-    m = match_presat_ir.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.presat_interreduction=true;\n"
-
-    #
-    # Set of Support determination
-    #
-    m = match_sos_types.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.use_tptp_sos=true;\n"
-
-    #
-    # Condensation
-    #
-    m = match_condense.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.condensing=true;\n"
-
-    m = match_condag.search(line)
-    if m:
-        res = res+ "      control->heuristic_parms.condensing_aggressive=true;\n"
-
-
-
-    return res
-
-
-match_sine = re.compile(" --sine=")
-
-def parse_sine(line):
-    m = match_sine.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        return arg
-    else:
-        return None
-
-
-#
-# Regular expressions for ordering related stuff.
-#
-
-match_rlc_l = re.compile(" --restrict-literal-comparisons")
-match_to_s  = re.compile(" -t *")
-match_to_l  = re.compile(" --term-ordering=")
-match_tow_s = re.compile(" -w *")
-match_tow_l = re.compile(" --order-weight-generation=")
-match_top_s = re.compile(" -G *")
-match_top_l = re.compile(" --order-precedence-generation=")
-match_ocw_l = re.compile(" --order-constant-weight=")
-match_ocw_s = re.compile(" -c *")
-match_prc_l = re.compile(" --precedence=")
-
-def parse_ordering_info(line):
-    res = ""
-
-    m = match_rlc_l.search(line)
-    if m:
-        res = res+ "      oparms.no_lit_cmp=true;\n"
-
-    m = match_to_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.ordertype="+ordering[arg]+";\n"
-
-    m = match_to_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.ordertype="+ordering[arg]+";\n"
-
-    m = match_tow_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_weight_gen="+weight_gen[arg]+";\n"
-
-    m = match_tow_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_weight_gen="+weight_gen[arg]+";\n"
-
-    m = match_top_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_prec_gen="+prec_gen[arg]+";\n"
-
-    m = match_top_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_prec_gen="+prec_gen[arg]+";\n"
-    m = match_ocw_s.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_const_weight="+arg+";\n"
-    m = match_top_l.search(line)
-    if m:
-        arg = extract_arg(line, m)
-        res = res+ "      oparms.to_const_weight"+arg+";\n"
-#    m = match_prc_l.search(line)
-#    if m:
-#        arg = extract_arg(line, m)
-#        if arg != "":
-#            raise RuntimeError, "Can only handle empty precedence "+arg
-#       res = res+ "      oparms.to_prec_gen=";\n"
-
-    return res
-
-
-#------------------------------------------------------------------
-# Begin data section
-#------------------------------------------------------------------
-
-class_int={
-    6: {"U": "AxiomsAreUnit", "H": "AxiomsAreNonUnitHorn", "G": "AxiomsAreGeneral"},
-    7: {"U": "GoalsAreUnit", "H": "GoalsAreHorn", "G": "GoalsAreGeneral"},
-    8: {"N": "NoEq", "S": "SomeEq", "P": "PureEq"},
-    9: {"F": "FewNGPosUnits", "S": "SomeNGPosUnits", "M": "ManyNGPosUnits"},
-    10:{"N": "GoalsHaveVars", "G": "GoalsAreGround"},
-    11:{"F": "FewAxioms", "S": "SomeAxioms", "M": "ManyAxioms"},
-    12:{"F": "FewLiterals", "S": "SomeLiterals", "M": "ManyLiterals"},
-    13:{"S": "SmallTerms", "M": "MediumTerms", "L": "LargeTerms"},
-    14:{"F": "FewGroundPos", "S": "SomeGroundPos", "M": "ManyGroundPos"},
-    15:{"0": "MaxFArity0", "1": "MaxFArity1", "2": "MaxFArity2","3": "MaxFArity3Plus"},
-    16:{"0": "AvgFArity0", "1": "AvgFArity1", "2": "AvgFArity2","3": "AvgFArity3Plus"},
-    17:{"S": "SmallFArSum", "M": "MediumFArSum", "L": "LargeFArSum"},
-    18:{"S": "ShallowMaxDepth", "M": "MediumMaxDepth", "D": "DeepMaxDepth"}
-}
-
-selstrat={
-   "NoSelection"                        : "SelectNoLiterals",
-   "NoGeneration"                       : "SelectNoGeneration",
-   "SelectNegativeLiterals"             : "SelectNegativeLiterals",
-   "PSelectNegativeLiterals"            : "PSelectNegativeLiterals",
-   "SelectPureVarNegLiterals"           : "SelectFirstVariableLiteral",
-   "PSelectPureVarNegLiterals"          : "PSelectFirstVariableLiteral",
-   "SelectLargestNegLit"                : "SelectLargestNegativeLiteral",
-   "PSelectLargestNegLit"               : "PSelectLargestNegativeLiteral",
-   "SelectSmallestNegLit"               : "SelectSmallestNegativeLiteral",
-   "PSelectSmallestNegLit"              : "PSelectSmallestNegativeLiteral",
-   "SelectLargestOrientable"            : "SelectLargestOrientableLiteral",
-   "PSelectLargestOrientable"           : "PSelectLargestOrientableLiteral",
-   "MSelectLargestOrientable"           : "MSelectLargestOrientableLiteral",
-   "SelectSmallestOrientable"           : "SelectSmallestOrientableLiteral",
-   "PSelectSmallestOrientable"          : "PSelectSmallestOrientableLiteral",
-   "MSelectSmallestOrientable"          : "MSelectSmallestOrientableLiteral",
-   "SelectDiffNegLit"                   : "SelectDiffNegativeLiteral",
-   "PSelectDiffNegLit"                  : "PSelectDiffNegativeLiteral",
-   "SelectGroundNegLit"                 : "SelectGroundNegativeLiteral",
-   "PSelectGroundNegLit"                : "PSelectGroundNegativeLiteral",
-   "SelectOptimalLit"                   : "SelectOptimalLiteral",
-   "PSelectOptimalLit"                  : "PSelectOptimalLiteral",
-   "SelectMinOptimalLit"                : "SelectMinOptimalLiteral",
-   "PSelectMinOptimalLit"               : "PSelectMinOptimalLiteral",
-   "SelectMinOptimalNoTypePred"         : "SelectMinOptimalNoTypePred",
-   "PSelectMinOptimalNoTypePred"        : "PSelectMinOptimalNoTypePred",
-   "SelectMinOptimalNoXTypePred"        : "SelectMinOptimalNoXTypePred",
-   "PSelectMinOptimalNoXTypePred"       : "PSelectMinOptimalNoXTypePred",
-   "SelectMinOptimalNoRXTypePred"       : "SelectMinOptimalNoRXTypePred",
-   "PSelectMinOptimalNoRXTypePred"      : "PSelectMinOptimalNoRXTypePred",
-   "SelectCondOptimalLit"               : "SelectCondOptimalLiteral",
-   "PSelectCondOptimalLit"              : "PSelectCondOptimaslLiteral",
-   "SelectAllCondOptimalLit"            : "SelectAllCondOptimalLiteral",
-   "PSelectAllCondOptimalLit"           : "PSelectAllCondOptimalLiteral",
-   "SelectOptimalRestrDepth2"           : "SelectDepth2OptimalLiteral",
-   "PSelectOptimalRestrDepth2"          : "PSelectDepth2OptimalLiteral",
-   "SelectOptimalRestrPDepth2"          : "SelectPDepth2OptimalLiteral",
-   "PSelectOptimalRestrPDepth2"         : "PSelectPDepth2OptimalLiteral",
-   "SelectOptimalRestrNDepth2"          : "SelectNDepth2OptimalLiteral",
-   "PSelectOptimalRestrNDepth2"         : "PSelectNDepth2OptimalLiteral",
-   "SelectNonRROptimalLit"              : "SelectNonRROptimalLiteral",
-   "PSelectNonRROptimalLit"             : "PSelectNonRROptimalLiteral",
-   "SelectNonStrongRROptimalLit"        : "SelectNonStrongRROptimalLiteral",
-   "PSelectNonStrongRROptimalLit"       : "PSelectNonStrongRROptimalLiteral",
-   "SelectAntiRROptimalLit"             : "SelectAntiRROptimalLiteral",
-   "PSelectAntiRROptimalLit"            : "PSelectAntiRROptimalLiteral",
-   "SelectNonAntiRROptimalLit"          : "SelectNonAntiRROptimalLiteral",
-   "PSelectNonAntiRROptimalLit"         : "PSelectNonAntiRROptimalLiteral",
-   "SelectStrongRRNonRROptimalLit"      : "SelectStrongRRNonRROptimalLiteral",
-   "PSelectStrongRRNonRROptimalLit"     : "PSelectStrongRRNonRROptimalLiteral",
-   "SelectUnlessUniqMax"                : "SelectUnlessUniqMaxOptimalLiteral",
-   "PSelectUnlessUniqMax"               : "PSelectUnlessUniqMaxOptimalLiteral",
-   "SelectUnlessPosMax"                 : "SelectUnlessPosMaxOptimalLiteral",
-   "PSelectUnlessPosMax"                : "PSelectUnlessPosMaxOptimalLiteral",
-   "SelectUnlessUniqPosMax"             : "SelectUnlessUniqPosMaxOptimalLiteral",
-   "PSelectUnlessUniqPosMax"            : "PSelectUnlessUniqPosMaxOptimalLiteral",
-   "SelectUnlessUniqMaxPos"             : "SelectUnlessUniqMaxPosOptimalLiteral",
-   "PSelectUnlessUniqMaxPos"            : "PSelectUnlessUniqMaxPosOptimalLiteral",
-   "SelectComplex"                      : "SelectComplex",
-   "PSelectComplex"                     : "PSelectComplex",
-   "SelectComplexExceptRRHorn"          : "SelectComplexExceptRRHorn",
-   "PSelectComplexExceptRRHorn"         : "PSelectComplexExceptRRHorn",
-   "SelectLComplex"                     : "SelectLComplex",
-   "PSelectLComplex"                    : "PSelectLComplex",
-   "SelectMaxLComplex"                  : "SelectMaxLComplex",
-   "PSelectMaxLComplex"                 : "PSelectMaxLComplex",
-   "SelectMaxLComplexNoTypePred"        : "SelectMaxLComplexNoTypePred",
-   "PSelectMaxLComplexNoTypePred"       : "PSelectMaxLComplexNoTypePred",
-   "SelectMaxLComplexNoXTypePred"       : "SelectMaxLComplexNoXTypePred",
-   "PSelectMaxLComplexNoXTypePred"      : "PSelectMaxLComplexNoXTypePred",
-   "SelectComplexPreferNEQ"             : "SelectComplexPreferNEQ",
-   "PSelectComplexPreferNEQ"            : "PSelectComplexPreferNEQ",
-   "SelectComplexPreferEQ"              : "SelectComplexPreferEQ",
-   "PSelectComplexPreferEQ"             : "PSelectComplexPreferEQ",
-   "SelectComplexExceptUniqMaxHorn"     : "SelectComplexExceptUniqMaxHorn",
-   "PSelectComplexExceptUniqMaxHorn"    : "PSelectComplexExceptUniqMaxHorn",
-   "MSelectComplexExceptUniqMaxHorn"    : "MSelectComplexExceptUniqMaxHorn",
-   "SelectNewComplex"                   : "SelectNewComplex",
-   "PSelectNewComplex"                  : "PSelectNewComplex",
-   "SelectNewComplexExceptUniqMaxHorn"  : "SelectNewComplexExceptUniqMaxHorn",
-   "PSelectNewComplexExceptUniqMaxHorn" : "PSelectNewComplexExceptUniqMaxHorn",
-   "SelectMinInfpos"                    : "SelectMinInfpos",
-   "PSelectMinInfpos"                   : "PSelectMinInfpos",
-   "HSelectMinInfpos"                   : "HSelectMinInfpos",
-   "GSelectMinInfpos"                   : "GSelectMinInfpos",
-   "SelectMinInfposNoTypePred"          : "SelectMinInfposNoTypePred",
-   "PSelectMinInfposNoTypePred"         : "PSelectMinInfposNoTypePred",
-   "SelectMin2Infpos"                   : "SelectMin2Infpos",
-   "PSelectMin2Infpos"                  : "PSelectMin2Infpos",
-   "SelectComplexExceptUniqMaxPosHorn"  : "SelectComplexExceptUniqMaxPosHorn",
-   "PSelectComplexExceptUniqMaxPosHorn" : "PSelectComplexExceptUniqMaxPosHorn",
-   "SelectUnlessUniqMaxSmallestOrientable" : "SelectUnlessUniqMaxSmallestOrientable",
-   "PSelectUnlessUniqMaxSmallestOrientable": "PSelectUnlessUniqMaxSmallestOrientable",
-   "SelectDivLits"                      : "SelectDiversificationLiterals",
-   "SelectDivPreferIntoLits"            : "SelectDiversificationPreferIntoLiterals",
-   "SelectMaxLComplexG"                 : "SelectMaxLComplexG",
-
-   "SelectMaxLComplexAvoidPosPred"      : "SelectMaxLComplexAvoidPosPred",
-   "SelectMaxLComplexAPPNTNp"           : "SelectMaxLComplexAPPNTNp",
-   "SelectMaxLComplexAvoidPosUPred"     : "SelectMaxLComplexAvoidPosUPred",
-   "SelectComplexG"                     : "SelectComplexG",
-
-   "SelectComplexAHP"                   : "SelectComplexAHP",
-   "PSelectComplexAHP"                  : "PSelectComplexAHP",
-
-   "SelectNewComplexAHP"                : "SelectNewComplexAHP",
-   "PSelectNewComplexAHP"               : "PSelectNewComplexAHP",
-
-   "SelectComplexAHPExceptRRHorn"       : "SelectComplexAHPExceptRRHorn",
-   "PSelectComplexAHPExceptRRHorn"      : "PSelectComplexAHPExceptRRHorn",
-
-   "SelectNewComplexAHPExceptRRHorn"       : "SelectNewComplexAHPExceptRRHorn",
-   "PSelectNewComplexAHPExceptRRHorn"      : "PSelectNewComplexAHPExceptRRHorn",
-
-   "SelectNewComplexAHPExceptUniqMaxHorn" : "SelectNewComplexAHPExceptUniqMaxHorn",
-   "PSelectNewComplexAHPExceptUniqMaxHorn": "PSelectNewComplexAHPExceptUniqMaxHorn",
-
-   "SelectNewComplexAHPNS"              : "SelectNewComplexAHPNS",
-   "SelectVGNonCR"                      : "SelectVGNonCR",
-
-   "SelectCQArEqLast"                   : "SelectCQArEqLast",
-   "SelectCQArEqFirst"                  : "SelectCQArEqFirst",
-   "SelectCQIArEqLast"                  : "SelectCQIArEqLast",
-   "SelectCQIArEqFirst"                 : "SelectCQIArEqFirst",
-   "SelectCQAr"                         : "SelectCQAr",
-   "SelectCQIAr"                        : "SelectCQIAr",
-   "SelectCQArNpEqFirst"                : "SelectCQArNpEqFirst",
-   "SelectCQIArNpEqFirst"               : "SelectCQIArNpEqFirst",
-   "SelectGrCQArEqFirst"                : "SelectGrCQArEqFirst",
-   "SelectCQGrArEqFirst"                : "SelectCQGrArEqFirst",
-   "SelectCQArNTEqFirst"                : "SelectCQArNTEqFirst",
-   "SelectCQIArNTEqFirst"               : "SelectCQIArNTEqFirst",
-   "SelectCQArNTNpEqFirst"              : "SelectCQArNTNpEqFirst",
-   "SelectCQIArNTNpEqFirst"             : "SelectCQIArNTNpEqFirst",
-   "SelectCQArNXTEqFirst"               : "SelectCQArNXTEqFirst",
-   "SelectCQIArNXTEqFirst"              : "SelectCQIArNXTEqFirst",
-
-   "SelectCQArNTNp"                     :  "SelectCQArNTNp",
-   "SelectCQIArNTNp"                    :  "SelectCQIArNTNp",
-   "SelectCQArNT"                       :  "SelectCQArNT",
-   "SelectCQIArNT"                      :  "SelectCQIArNT",
-   "SelectCQArNp"                       :  "SelectCQArNp",
-   "SelectCQIArNp"                      :  "SelectCQIArNp",
-
-   "SelectCQArNpEqFirstUnlessPDom"      : "SelectCQArNpEqFirstUnlessPDom",
-   "SelectCQArNTEqFirstUnlessPDom"      : "SelectCQArNTEqFirstUnlessPDom",
-
-   "SelectCQPrecW"                      : "SelectCQPrecW",
-   "SelectCQIPrecW"                     : "SelectCQIPrecW",
-   "SelectCQPrecWNTNp"                  : "SelectCQPrecWNTNp",
-   "SelectCQIPrecWNTNp"                 : "SelectCQIPrecWNTNp"
-}
-
-
-
-
-ac_handling ={
-    "None"          : "NoACHandling",
-    "DiscardAll"    : "ACDiscardAll",
-    "KeepUnits"     : "ACKeepUnits",
-    "KeepOrientable": "ACKeepOrientable"
-}
-
-ordering={
-    "LPO" :"LPO",
-    "LPO4":"LPO4",
-    "KBO" :"KBO",
-    "KBO6":"KBO6",
-    "KBO1":"KBO"
-}
-
-weight_gen={
-   "none"               : "WNoMethod",
-   "firstmaximal0"      : "WSelectMaximal",
-   "arity"              : "WArityWeight ",
-   "aritymax0"          : "WArityMax0",
-   "modarity"           : "WModArityWeight",
-   "modaritymax0"       : "WModArityMax0",
-   "aritysquared"       : "WAritySqWeight",
-   "aritysquaredmax0"   : "WAritySqMax0",
-   "invarity"           : "WInvArityWeight",
-   "invaritymax0"       : "WInvArityMax0",
-   "invaritysquared"    : "WInvSqArityWeight",
-   "invaritysquaredmax0": "WInvAritySqMax0",
-   "precedence"         : "WPrecedence",
-   "invprecedence"      : "WPrecedenceInv",
-   "precrank5"          : "WPrecRank5",
-   "precrank10"         : "WPrecRank10",
-   "precrank20"         : "WPrecRank20",
-   "freqcount"          : "WFrequency",
-   "invfreqcount"       : "WInvFrequency",
-   "freqrank"           : "WFrequencyRank",
-   "invfreqrank"        : "WInvFrequencyRank",
-   "invconjfreqrank"    : "WInvConjFrequencyRank",
-   "freqranksquare"     : "WFrequencyRankSq",
-   "invfreqranksquare"  : "WInvFrequencyRankSq",
-   "invmodfreqrank"     : "WInvModFreqRank",
-   "invmodfreqrankmax0" : "WInvModFreqRankMax0",
-   "constant"           : "WConstantWeight"
-}
-
-prec_gen={
-   "none"            : "PNoMethod",
-   "unary_first"     : "PUnaryFirst",
-   "unary_freq"      : "PUnaryFirstFreq",
-   "arity"           : "PArity",
-   "invarity"        : "PInvArity",
-   "const_max"       : "PConstFirst ",
-   "const_min"       : "PInvArConstMin",
-   "freq"            : "PByFrequency",
-   "invfreq"         : "PByInvFrequency",
-   "invconjfreq"     : "PByInvConjFrequency",
-   "invfreqconjmax"  : "PByInvFreqConjMax",
-   "invfreqconjmin"  : "PByInvFreqConjMin",
-   "invfreqconstmin" : "PByInvFreqConstMin",
-   "invfreqhack"     : "PByInvFreqHack",
-   "orient_axioms"   : "POrientAxioms"
-}
-
-unproc_simpl={
-    "NoSimplify"     : "NoUnitSimplify",
-    "TopSimplify"    : "TopLevelUnitSimplify",
-    "FullSimplify"   : "FullUnitSimplify"
-}
 
 def print_raw(fp, result, opt_res):
     fp.write("/* Raw association */\n")
@@ -910,7 +334,7 @@ def print_strat_once(fp, strat, defined_strats):
     defined_strats.
     """
     if not strat in defined_strats:
-        fp.write(heuristic_define(strat)+"\n")
+        fp.write(heuristic_define(strat, stratdesc)+"\n")
         defined_strats.add(strat)
 
 def generate_output(fp, result, stratdesc, class_dir, raw_class, opt_res,
@@ -956,10 +380,10 @@ def generate_output(fp, result, stratdesc, class_dir, raw_class, opt_res,
 /* Strategies used:                                       */
 
 """)
-        for i in by_heuristic.keys():
+        for i in used:
             print_strat_once(fp, i, defined_strats)
 
-        if global_best in by_heuristic.keys():
+        if global_best in used:
             fp.write("/* Global best, "+global_best+", already defined */\n")
         else:
             fp.write( "/* Global best (used as a default): */\n")
@@ -1013,6 +437,36 @@ def generate_output(fp, result, stratdesc, class_dir, raw_class, opt_res,
 
 
 
+# These are from CASC-J10 tuning - 11 strategies that complement each
+# other
+
+backup_strats = [
+    "protocol_G-E--_208_C18_F1_SE_CS_SP_PS_S5PRR_RG_S04BN.csv",
+    "protocol_G-E--_208_C18_F1_SE_CS_SP_PS_S08CI.csv",
+    "protocol_G-E--_302_C18_F1_URBAN_S5PRR_RG_S0Y.csv",
+    "protocol_H----_047_B31_F1_PI_AE_R4_CS_SP_S2S.csv",
+    "protocol_G-E--_300_C18_F1_SE_CS_SP_PS_S0Y.csv",
+    "protocol_G-N--_023_B07_F1_SP_PI_Q7_CS_SP_CO_S5PRR_S0Y.csv",
+    "protocol_G-E--_208_B07----S_F1_SE_CS_SP_PS_S5PRR_RG_S04AN.csv",
+    "protocol_G-E--_107_C41_F1_PI_AE_Q4_CS_SP_PS_S4S.csv",
+    "protocol_G-E--_300_C01_S00.csv",
+    "protocol_G-E--_107_B42_F1_PI_SE_Q4_CS_SP_PS_S0YI.csv",
+    "protocol_G-E--_208_B00_00_F1_SE_CS_SP_PS_S064A.csv",
+    "protocol_H----_011_C07_F1_PI_SE_SP_S0V.csv"
+]
+
+
+def findBestBackupStrat(stratset, used_names, global_best):
+    #print used_names, global_best
+    cand = global_best
+
+    for c in backup_strats:
+        if not c in used_names and c in stratset.keys():
+            cand = c
+            break
+    return cand
+
+
 
 
 #------------------------------------------------------------------
@@ -1042,6 +496,7 @@ classdata  = {} # Associates class name with ClassPerf instance
 class_dir  = ""
 
 succ_cases = ["T", "N"]
+add_local_prots = False
 raw_class  = False
 time_limit = 864000.0
 
@@ -1055,6 +510,8 @@ for i in sys.argv[1:]:
         raw_class = True
     elif i=="--local":
         pick_by_global_performace = False
+    elif i=="--lprots":
+        add_local_prots = True
     elif i.startswith("--time="):
         time_limit = float(i[7:])
     elif i[0:2] == "--":
@@ -1074,6 +531,14 @@ for i in sys.argv[1:]:
         key = re.split(slash,i)[-1]
         stratset[key] = i
 
+if add_local_prots:
+    for i in os.listdir("."):
+        res = match_prot.search(i)
+        if res:
+            key = i
+            stratset[key] = i
+
+
 global_class = ClassPerf("ALL")
 
 # Now problems is a dictionary associating every class with the
@@ -1089,11 +554,28 @@ for i in stratset.keys():
 
 sys.stderr.write("Parsing done, running optimizer\n")
 
-time_limits = [152, 74, 24, 18, 13, 9, 5, 5]
+time_limits = [150, 69, 22, 18, 13, 9, 5, 5, 5, 4]
+
+# Temporary version to get a ranking of the "best others"
+# time_limits = [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+
 
 itercount = 0;
 
 defined_strats = set()
+
+global_class.computePerf(time_limit, succ_cases)
+best_strats = global_class.getSortedStrats()
+
+# print "// best strats: ", best_strats[:5]
+#for i in best_strats[:5]:
+#    print i.getPerf()
+
+used_strats = {}
+for i in classlist:
+    used_strats[i] = set()
+
+
 
 for time_limit in time_limits:
     print "# Auto-Schedule iteration %d with time limit %d"\
@@ -1113,15 +595,17 @@ for time_limit in time_limits:
 
     used.add(global_best)
 
+
     for i in classlist:
         perf = classdata[i]
         perf.computePerf(time_limit, succ_cases)
         best, solns = perf.getBestStrat()
         if solns == 0:
-            best = global_best
+            best = findBestBackupStrat(stratset, used_strats[i], global_best)
         result[i] = best
         opt_res[i] = solns
         used.add(best)
+        used_strats[i].add(best)
 
     # And now we print the results
 

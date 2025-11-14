@@ -1,25 +1,24 @@
 /*-----------------------------------------------------------------------
 
-File  : ccl_derivations.h
+  File  : ccl_derivation.h
 
-Author: Stephan Schulz (schulz@eprover.org)
+  Author: Stephan Schulz (schulz@eprover.org)
 
-Contents
+  Contents
 
   Datatypes and definitions for compact representation of derivations
   of a clause.
 
-  Copyright 2013 by the author.
+  Copyright 2013-2018 by the author.
   This code is released under the GNU General Public Licence.
   See the file COPYING in the main CLIB directory for details.
   Run "eprover -h" for contact information.
 
-Changes
+  Changes
 
-<1> Thu Feb 14 00:21:15 CET 2013
-    New
+  Created: Thu Feb 14 00:21:15 CET 2013
 
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #ifndef CCL_DERIVATION
 
@@ -47,9 +46,11 @@ typedef enum
 {
    DONop,
    DOQuote,
-   DOEvalGC,
+   DOAddCnfArg, /* Extra arguments for multi-argument inferences */
    /* For simplifying inferences, the main premise is implicit */
+   DOEvalGC,
    DORewrite,
+   DOLocalRewrite,
    DOUnfold,
    DOApplyDef,
    DOContextSR,
@@ -68,17 +69,42 @@ typedef enum
    DOSkolemize,
    DODistDisjunctions,
    DOAnnoQuestion,
+   DOExpandDistinct,
    /* Generating inferences */
    DOParamod,
    DOSimParamod,
    DOOrderedFactor,
    DOEqFactor,
    DOEqRes,
+   DODisEqDecompose,
+   DOSatGen,
+   DOPEResolve,
    /* CNF conversion and similar */
    DOSplitEquiv,
    DOIntroDef,
-   DOSplitConjunct
-}OpCodes;
+   DOSplitConjunct,
+   DOEqToEq,
+   DOLiftLambdas,
+   DOFoolUnroll,
+   DOLiftIte,
+   DOEliminateBVar,
+   /* HO inferences */
+   DODynamicCNF,
+   DOFlexResolve,
+   DOArgCong,
+   DONegExt,
+   DOPosExt,
+   DOExtSup,
+   DOExtEqRes,
+   DOExtEqFact,
+   DOInvRec,
+   DOChoiceAx,
+   DOLeibnizElim,
+   DOPrimEnum,
+   DOChoiceInst,
+   DOTrigger,
+   DOPruneArg
+}OpCode;
 
 
 typedef enum
@@ -89,6 +115,7 @@ typedef enum
    Arg2Fof = 1<<11,
    Arg2Cnf = 1<<12,
    Arg2Num = 1<<13,
+   ArgIsHO = 1<<14,
 }ArgDesc;
 
 
@@ -97,9 +124,11 @@ typedef enum
    DCNop              = DONop,
    DCCnfQuote         = DOQuote|Arg1Cnf,
    DCFofQuote         = DOQuote|Arg1Fof,
+   DCCnfAddArg        = DOAddCnfArg|Arg1Cnf,
    /* For simplifying inferences, the main premise is implicit */
    DCCnfEvalGC        = DOEvalGC,
    DCRewrite          = DORewrite|Arg1Cnf,
+   DCLocalRewrite     = DOLocalRewrite,
    DCUnfold           = DOUnfold|Arg1Cnf,
    DCApplyDef         = DOApplyDef|Arg1Fof,
    DCContextSR        = DOContextSR|Arg1Cnf,
@@ -118,17 +147,42 @@ typedef enum
    DCSkolemize        = DOSkolemize,
    DCDistDisjunctions = DODistDisjunctions,
    DCAnnoQuestion     = DOAnnoQuestion,
+   DCExpandDistinct   = DOExpandDistinct |Arg1Fof,
    /* Generating inferences */
    DCParamod          = DOParamod |Arg1Cnf|Arg2Cnf,
    DCSimParamod       = DOSimParamod|Arg1Cnf|Arg2Cnf,
    DCOrderedFactor    = DOOrderedFactor|Arg1Cnf,
    DCEqFactor         = DOEqFactor|Arg1Cnf,
    DCEqRes            = DOEqRes|Arg1Cnf,
+   DCDisEqDecompose   = DODisEqDecompose|Arg1Cnf,
+   DCSatGen           = DOSatGen|Arg1Cnf,
+   DCPEResolve        = DOPEResolve|Arg1Cnf|Arg2Cnf,
    /* CNF conversion and similar */
    DCSplitEquiv       = DOSplitEquiv|Arg1Fof,
    DCIntroDef         = DOIntroDef,
-   DCSplitConjunct    = DOSplitConjunct|Arg1Fof
-}DerivationCodes;
+   DCSplitConjunct    = DOSplitConjunct|Arg1Fof,
+   DCEqToEq           = DOEqToEq,
+   DCLiftLambdas      = DOLiftLambdas|Arg1Fof,
+   DCFoolUnroll       = DOFoolUnroll,
+   DCLiftIte          = DOLiftIte,
+   DCEliminateBVar    = DOEliminateBVar,
+   /* HO inferences */
+   DCDynamicCNF       = DODynamicCNF|Arg1Cnf|ArgIsHO,
+   DCFlexResolve      = DOFlexResolve|ArgIsHO,
+   DCArgCong          = DOArgCong|Arg1Cnf|ArgIsHO,
+   DCNegExt           = DONegExt|Arg1Cnf|ArgIsHO,
+   DCPosExt           = DOPosExt|Arg1Cnf|ArgIsHO,
+   DCExtSup           = DOExtSup|Arg1Cnf|Arg2Cnf|ArgIsHO,
+   DCExtEqRes         = DOExtEqRes|Arg1Cnf|ArgIsHO,
+   DCExtEqFact        = DOExtEqFact|Arg1Cnf|ArgIsHO,
+   DCInvRec           = DOInvRec|Arg1Cnf|ArgIsHO,
+   DCChoiceAx         = DOChoiceAx|ArgIsHO,
+   DCLeibnizElim      = DOLeibnizElim|Arg1Cnf|ArgIsHO,
+   DCPrimEnum         = DOPrimEnum|Arg1Cnf|ArgIsHO,
+   DCChoiceInst       = DOChoiceInst|Arg1Cnf|Arg2Cnf|ArgIsHO,
+   DCTrigger          = DOTrigger|Arg1Cnf|Arg2Cnf|ArgIsHO,
+   DCPruneArg         = DOPruneArg|ArgIsHO
+}DerivationCode;
 
 
 typedef enum
@@ -155,6 +209,7 @@ typedef struct derived_cell
 typedef struct derivation_cell
 {
    bool       ordered;
+   bool       has_conjecture;
    Sig_p      sig;
    PObjTree_p deriv;
    PStack_p   roots;
@@ -177,7 +232,7 @@ typedef struct derivation_cell
 /*---------------------------------------------------------------------*/
 
 
-extern ProofObjectType BuildProofObject;
+extern ProofObjectType PrintProofObject;
 extern bool            ProofObjectRecordsGCSelection;
 
 
@@ -194,15 +249,19 @@ extern bool            ProofObjectRecordsGCSelection;
 #define DCOpHasArg2(op)       ((op)&(Arg2Cnf|Arg2Fof|Arg2Num))
 
 #define DPOpGetOpCode(op)  ((op)&127)
+#define DCOpIsGenerating(op) ((DPOpGetOpCode(op) >= DOParamod)&&(DPOpGetOpCode(op) <= DOSatGen))
 
-void ClausePushDerivation(Clause_p clause, DerivationCodes op,
+#define DPSetIsHO(op) ((op) | ArgIsHO)
+#define DPGetIsHO(op) ((op) & ArgIsHO)
+
+void ClausePushDerivation(Clause_p clause, DerivationCode op,
                           void* arg1, void* arg2);
 
 void ClausePushACResDerivation(Clause_p clause, Sig_p sig);
 
 
-void WFormulaPushDerivation(WFormula_p form, DerivationCodes op,
-                           void* arg1, void* arg2);
+void WFormulaPushDerivation(WFormula_p form, DerivationCode op,
+                            void* arg1, void* arg2);
 
 bool ClauseIsEvalGC(Clause_p clause);
 
@@ -230,14 +289,16 @@ void DerivStackCountSearchInferences(PStack_p derivation,
 
 Derived_p DerivedAlloc(void);
 #define DerivedFree(junk) DerivedCellFree(junk)
-#define DerivedGetDerivstack(d) \
+#define DerivedGetDerivstack(d)                                         \
    ((d)->clause?(d)->clause->derivation:(d)->formula->derivation)
 
 bool DerivedInProof(Derived_p derived);
 void DerivedSetInProof(Derived_p derived, bool in_proof);
+long DerivedCollectFCodes(Derived_p derived, NumTree_p *tree);
 
 void DerivationStackPCLPrint(FILE* out, Sig_p sig, PStack_p derivation);
 void DerivationStackTSTPPrint(FILE* out, Sig_p sig, PStack_p derivation);
+void DerivationDebugPrint(FILE* out, PStack_p derivation);
 
 void DerivedPCLPrint(FILE* out, Sig_p sig, Derived_p derived);
 void DerivedTSTPPrint(FILE* out, Sig_p sig, Derived_p derived);
@@ -264,10 +325,15 @@ void DerivationRenumber(Derivation_p derivation);
 Derivation_p DerivationCompute(PStack_p root_clauses, Sig_p sig);
 
 void DerivationAnalyse(Derivation_p derivationt);
+long DerivationCollectFCodes(Derivation_p derived, NumTree_p *tree);
 
-void DerivationPrint(FILE* out, Derivation_p derivation, char* frame);
+void DerivationPrint(FILE* out, Derivation_p derivation);
 void DerivationDotPrint(FILE* out, Derivation_p derivation,
                         ProofOutput print_derivation);
+
+void DerivationPrintConditional(FILE* out, char* status, Derivation_p derivation,
+                                Sig_p sig, ProofOutput print_derivation,
+                                bool print_analysis);
 
 void DerivationComputeAndPrint(FILE* out, char* status, PStack_p root_clauses,
                                Sig_p sig, ProofOutput print_derivation,
@@ -279,8 +345,3 @@ void DerivationComputeAndPrint(FILE* out, char* status, PStack_p root_clauses,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

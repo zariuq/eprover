@@ -24,6 +24,7 @@ Changes
 -----------------------------------------------------------------------*/
 
 #include "che_prio_funs.h"
+#include <ccl_derivation.h>
 
 
 /*---------------------------------------------------------------------*/
@@ -60,12 +61,23 @@ char* PrioFunNames[]=
    "PreferUnitAndNonEq",
    "DeferNonUnitMaxEq",
    "ByCreationDate",
+   "ByPosLitNo",
+   "ByHornDist",
    "PreferWatchlist",
    "DeferWatchlist",
-   "PreferWatchlistRelevant",
-   "DeferWatchlistRelevant",
+   "PreferAppVar",
+   "PreferNonAppVar",
+   "ByAppVarNum",
+   "PreferHOSteps",
+   "PreferLambdas",
+   "DeferLambdas",
+   "PreferFormulas",
+   "DeferFormulas",
+   "PreferEasyHO",
+   "PreferFO",
    NULL
 };
+
 
 static ClausePrioFun prio_fun_array[]=
 {
@@ -97,10 +109,20 @@ static ClausePrioFun prio_fun_array[]=
    PrioFunPreferUnitAndNonEq,
    PrioFunDeferNonUnitMaxPosEq,
    PrioFunByCreationDate,
+   PrioFunByPosLitNo,
+   PrioFunByHornDist,
    PrioFunPreferWatchlist,
    PrioFunDeferWatchlist,
-   PrioFunPreferWatchlistRelevant,
-   PrioFunDeferWatchlistRelevant,
+   PrioFunPreferAppVar,
+   PrioFunPreferNonAppVar,
+   PrioFunByAppVarNum,
+   PrioFunPreferHOSteps,
+   PrioFunPreferLambdas,
+   PrioFunDeferLambdas,
+   PrioFunPreferFormulas,
+   PrioFunDeferFormulas,
+   PrioFunPreferEasyHO,
+   PrioFunPreferFO,
    NULL
 };
 
@@ -604,6 +626,29 @@ EvalPriority PrioFunByLiteralNumber(Clause_p clause)
    return ClauseLiteralNumber(clause);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunByAppVarNum()
+//
+//   Assign the priority to be equal to the number of top-level
+//   applied variables.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunByAppVarNum(Clause_p clause)
+{
+   EvalPriority res = 0;
+   for(Eqn_p lit = clause->literals; lit; lit = lit->next)
+   {
+      res += TermIsAppliedFreeVar(lit->lterm) ? 1 : 0;
+      res += TermIsAppliedFreeVar(lit->rterm) ? 1 : 0;
+   }
+   return res;
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -909,7 +954,7 @@ EvalPriority PrioFunPreferWatchlist(Clause_p clause)
 
    if(ClauseQueryProp(clause, CPSubsumesWatch))
    {
-      //printf("# Found: ");
+      //printf(COMCHAR" Found: ");
       //ClausePrint(stdout, clause, true);
       //printf("\n");
       return PrioPrefer;
@@ -963,10 +1008,334 @@ EvalPriority PrioFunDeferWatchlistRelevant(Clause_p clause)
    return PrioWatchlistPrefer;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunByPosLitNo()
+//
+//   Class clauses by number of positive literals (more is worse).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunByPosLitNo(Clause_p clause)
+{
+   assert(clause);
+
+   return clause->pos_lit_no;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunByPosLitNo()
+//
+//   Class clauses by number of positive literals above one (more is
+//   worse), but all horn clauses are cool.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunByHornDist(Clause_p clause)
+{
+   return MAX(0, clause->pos_lit_no-1);
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferAppVar()
+//
+//   Prefer clauses that have applied variables.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferAppVar(Clause_p clause)
+{
+   assert(clause);
+
+   if(ClauseQueryLiteral(clause, EqnHasAppVar))
+   {
+      return PrioPrefer;
+   }
+   return PrioNormal;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferNonAppVar()
+//
+//   Prefer clauses that have no applied variables.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferNonAppVar(Clause_p clause)
+{
+   assert(clause);
+
+   if(!ClauseQueryLiteral(clause, EqnHasAppVar))
+   {
+      return PrioPrefer;
+   }
+   return PrioNormal;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferHOSteps()
+//
+//   Prefer clauses that have no applied variables.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferHOSteps(Clause_p clause)
+{
+   PStack_p derivation = clause->derivation;
+   EvalPriority prio = PrioNormal;
+   if(derivation && problemType == PROBLEM_HO)
+   {
+      PStackPointer sp = PStackGetSP(derivation);
+      PStackPointer i = 0;
+      DerivationCode op;
+      bool has_ho = false;
+      while(!has_ho && i<sp)
+      {
+         op = PStackElementInt(derivation, i);
+         has_ho = DPGetIsHO(op);
+         i++;
+         if(DCOpHasArg1(op))
+         {
+            i++;
+         }
+         if(DCOpHasArg2(op))
+         {
+            i++;
+         }
+      }
+   }
+   return prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferLambdas()
+//
+//   Prefer clauses that have lambda subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferLambdas(Clause_p clause)
+{
+   EvalPriority prio = PrioNormal;
+   for(Eqn_p eqn=clause->literals; prio == PrioNormal && eqn;
+       eqn = eqn->next)
+   {
+      if(TermHasLambdaSubterm(eqn->lterm) ||
+         TermHasLambdaSubterm(eqn->rterm))
+      {
+         prio = PrioPrefer;
+      }
+   }
+   return prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferLambdas()
+//
+//   Prefer clauses that have no lambda subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunDeferLambdas(Clause_p clause)
+{
+   EvalPriority prio = PrioFunPreferLambdas(clause);
+   return prio == PrioPrefer ? PrioDefer : prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferFormulas()
+//
+//   Prefer clauses that have formula subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferFormulas(Clause_p clause)
+{
+   EvalPriority prio = PrioNormal;
+   PStack_p subterms = PStackAlloc();
+   for(Eqn_p eqn=clause->literals; prio == PrioNormal && eqn;
+       eqn = eqn->next)
+   {
+      TB_p bank = eqn->bank;
+      PStackPushP(subterms, eqn->lterm);
+      if(EqnIsEquLit(eqn))
+      {
+         PStackPushP(subterms, eqn->rterm);
+      }
+
+      while(prio == PrioNormal && !PStackEmpty(subterms))
+      {
+         Term_p t = PStackPopP(subterms);
+         if(!TermIsFreeVar(t) && TypeIsBool(t->type) &&
+            t != bank->true_term && t != bank->false_term &&
+            SigIsLogicalSymbol(bank->sig, t->f_code))
+         {
+            prio = PrioPrefer;
+         }
+
+         if(prio == PrioNormal && !TermIsLambda(t))
+         {
+            for(int i=TermIsPhonyApp(t) ? 1 : 0; i<t->arity; i++)
+            {
+               PStackPushP(subterms, t->args[i]);
+            }
+         }
+      }
+   }
+   PStackFree(subterms);
+   return prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunDeferFormulas()
+//
+//   Prefer clauses that have no formula subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunDeferFormulas(Clause_p clause)
+{
+   EvalPriority prio = PrioFunPreferFormulas(clause);
+   return prio == PrioPrefer ? PrioDefer : prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferEasyHO()
+//
+//   Prefer clauses that have no formula subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferEasyHO(Clause_p clause)
+{
+   PStack_p derivation = clause->derivation;
+   EvalPriority prio = PrioNormal;
+   if(derivation && problemType == PROBLEM_HO)
+   {
+      PStackPointer sp = PStackGetSP(derivation);
+      PStackPointer i  = 0;
+      DerivationCode op;
+      while(prio == PrioNormal && i<sp)
+      {
+         op = PStackElementInt(derivation, i);
+         if(DPOpGetOpCode(op) == DOArgCong)
+         {
+            prio = PrioBest;
+         }
+         i++;
+         if(DCOpHasArg1(op))
+         {
+            i++;
+         }
+         if(DCOpHasArg2(op))
+         {
+            i++;
+         }
+      }
+   }
+   if(prio != PrioBest)
+   {
+      for(Eqn_p eqn=clause->literals; prio == PrioNormal && eqn;
+          eqn = eqn->next)
+      {
+         if(TypeIsArrow(eqn->lterm->type) ||
+            TermIsNonFOPattern(eqn->lterm) ||
+            TermIsNonFOPattern(eqn->rterm))
+         {
+            prio = PrioPrefer;
+         }
+      }
+      if(prio == PrioNormal)
+      {
+         prio = PrioFunPreferFormulas(clause);
+      }
+      prio = PrioPrefer ? PrioNormal : PrioDefer;
+   }
+   return prio;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PrioFunPreferEasyHO()
+//
+//   Prefer clauses that have no formula subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+EvalPriority PrioFunPreferFO(Clause_p clause)
+{
+   EvalPriority prio = PrioNormal;
+
+   for(Eqn_p eqn=clause->literals; prio == PrioNormal && eqn;
+       eqn = eqn->next)
+   {
+      if(!TermIsPattern(eqn->lterm) || !TermIsPattern(eqn->rterm))
+      {
+         prio = PrioDefer;
+      }
+   }
+   return prio;
+}
+
+
 
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

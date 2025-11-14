@@ -123,6 +123,7 @@ char              *outname        = NULL;
 char              *server_lib     = NULL;
 long              total_wtc_limit = 0;
 int               port            = -1;
+bool              app_encode      = false;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -169,7 +170,7 @@ int main(int argc, char* argv[])
    spec->res_proof = BODesired;
 
    ctrl = StructFOFSpecAlloc();
-   BatchStructFOFSpecInit(spec, ctrl);
+   BatchStructFOFSpecInit(spec, ctrl, NULL);
 
    //Creating Socket Server
    if(port != -1)
@@ -294,11 +295,11 @@ void print_help(FILE* out)
 {
    fprintf(out, "\n"
            NAME " " VERSION " \"" E_NICKNAME "\"\n\
-\n                                                \
-Usage: " NAME " -p <port> [options] [files]\n     \
-\n                                                                      \
-The E deduction server offers deduction services based on local or\n    \
-uploaded axiom sets via network. See README.server.\n                   \
+\n\
+Usage: " NAME " -p <port> [options] [files]\n\
+\n\
+The E deduction server offers deduction services based on local or\n\
+uploaded axiom sets via network. See README.server.\n\
 \n");
    PrintOptions(stdout, opts, "Options:\n\n");
    fprintf(out, "\n\n" E_FOOTER);

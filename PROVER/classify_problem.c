@@ -30,7 +30,9 @@ Changes
 #include <che_clausesetfeatures.h>
 #include <che_specsigfeatures.h>
 #include <che_rawspecfeatures.h>
+#include <cco_sine.h>
 #include <e_version.h>
+#include <che_new_autoschedule.h>
 
 /*---------------------------------------------------------------------*/
 /*                  Data types                                         */
@@ -60,6 +62,7 @@ typedef enum
    OPT_EQ_UNFOLD_LIMIT,
    OPT_EQ_UNFOLD_MAXCLAUSES,
    OPT_NO_EQ_UNFOLD,
+   OPT_SINE,
    OPT_FREE_NUMBERS,
    OPT_FREE_OBJECTS,
    OPT_DEF_CNF_OLD,
@@ -96,7 +99,8 @@ typedef enum
    OPT_FUNC_MEDIUM_LIMIT,
    OPT_FUNC_LARGE_LIMIT,
    OPT_FUN_MEDIUM_LIMIT,
-   OPT_FUN_LARGE_LIMIT
+   OPT_FUN_LARGE_LIMIT,
+   OPT_MERGED_CLASSIFICATION,
 }OptionCodes;
 
 
@@ -150,8 +154,8 @@ OptCell opts[] =
    {OPT_TPTP_PARSE,
     '\0', "tptp-in",
     NoArg, NULL,
-    "Parse TPTP format instead of lop (does not understand includes, "
-    "as TPTP includes are a brain-dead design)."},
+    "Set TPTP-2 as the input format (but note that includes are "
+    "still handled according to TPTP-3 semantics)."},
 
    {OPT_TPTP_PRINT,
     '\0', "tptp-out",
@@ -242,6 +246,12 @@ OptCell opts[] =
     NoArg, NULL,
     "During preprocessing, abstain from unfolding (and removing) "
     "equational definitions."},
+
+   {OPT_SINE,
+    '\0', "sine",
+    OptArg, "Auto",
+    "Apply SInE to prune the unprocessed axioms with the specified"
+    " filter. 'Auto' will automatically pick a filter."},
 
    {OPT_FREE_NUMBERS,
     '\0', "free-numbers",
@@ -454,6 +464,12 @@ OptCell opts[] =
     "Set the minimum number of non-constant function symbols for large size "
     "by this measure."},
 
+   {OPT_MERGED_CLASSIFICATION,
+    '\0', "merged-classification",
+    ReqArg, NULL,
+    "Perform classification that merges formula and clause properties. "
+    "The required argument is the timeout given to clausification (seconds)."},
+
    {OPT_NOOPT,
     '\0', NULL,
     NoArg, NULL,
@@ -461,21 +477,23 @@ OptCell opts[] =
 };
 
 char *outname = NULL,
-     *mask = "aaaaa----aaaa",
-     *raw_mask = "aaaaaaa";
+     *mask = "aaaa-aaaaaa-a",
+     *raw_mask = "aaaaaaaaaa";
 
 IOFormat parse_format     = AutoFormat;
 bool tptp_header      = false,
    raw_classify     = false,
    specsig_classify = false,
    no_preproc       = false,
-   new_cnf          = true,
-   parse_features   = false;
+   parse_features   = false,
+   app_encode       = false;
+int cnf_timeout = -1;
 long eqdef_maxclauses = DEFAULT_EQDEF_MAXCLAUSES,
-   miniscope_limit  = 1000;
-int eqdef_incrlimit  = DEFAULT_EQDEF_INCRLIMIT;
+   miniscope_limit    = DEFAULT_MINISCOPE_LIMIT;
+long eqdef_incrlimit  = DEFAULT_EQDEF_INCRLIMIT;
 FunctionProperties free_symb_prop = FPIgnoreProps;
-
+char *sine = NULL;
+long FormulaDefLimit = 24;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -568,7 +586,7 @@ void process_raw_feature_files(char *argv[], SpecLimits_p limits)
 
    for(i=0; argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, argv[i], true, NULL, true);
       while(!TestInpTok(in, NoToken))
       {
          name = parse_raw_feature_line(in, &features);
@@ -606,7 +624,7 @@ void process_feature_files(char *argv[], SpecLimits_p limits)
 
    for(i=0; argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, argv[i], true, NULL, true);
       while(!TestInpTok(in, NoToken))
       {
          name = parse_feature_line(in, &features);
@@ -649,7 +667,7 @@ void print_tptp_header(ProofState_p    fstate,
            features.clauses,
            features.clauses-features.horn,
            features.unit,
-           ClauseSetCountTPTPRangeRestricted(fstate->axioms));
+           ClauseSetCountRangeRestricted(fstate->axioms));
    fprintf(GlobalOut,
            "%%            Number of literals   : %4ld "
            "(%4ld equality)\n",
@@ -794,7 +812,7 @@ int main(int argc, char* argv[])
 
    InitIO(NAME);
 
-   limits = SpecLimitsAlloc();
+   limits = CreateDefaultSpecLimits();
    state = process_options(argc, argv, limits);
 
    OpenGlobalOut(outname);
@@ -820,50 +838,60 @@ int main(int argc, char* argv[])
       for(i=0; state->argv[i]; i++)
       {
          fstate = ProofStateAlloc(free_symb_prop);
-         in    = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+         in    = CreateScanner(StreamTypeFile, state->argv[i], true, NULL, true);
          ScannerSetFormat(in, parse_format);
 
          FormulaAndClauseSetParse(in, fstate->f_axioms, fstate->watchlist,
                                   fstate->terms, NULL, &skip_includes);
-         if(raw_classify)
+         ProofStateSinE(fstate, sine);
+
+         if(cnf_timeout != -1)
+         {
+            // merged classification
+            RawSpecFeatureCell features;
+            RawSpecFeaturesCompute(&features, fstate);
+            RawSpecFeaturesClassify(&features, limits, RAW_DEFAULT_MASK);
+            char cnf_class[SPEC_STRING_MEM];
+            ClausifyAndClassifyWTimeout(fstate, cnf_timeout, DEFAULT_MASK, cnf_class);
+            fprintf(GlobalOut, "%s : (NULL) : %s%s\n", state->argv[i], features.class, cnf_class);
+         }
+         else if(raw_classify)
          {
             do_raw_classification(state->argv[i], fstate, limits);
          }
          else
          {
+            RawSpecFeatureCell raw_features;
+            RawSpecFeaturesCompute(&raw_features, fstate);
+            RawSpecFeaturesClassify(&raw_features, limits, RAW_DEFAULT_MASK);
             FormulaSetPreprocConjectures(fstate->f_axioms, fstate->f_ax_archive,
                                          false, false);
-            if(new_cnf)
-            {
-               FormulaSetCNF2(fstate->f_axioms,
-                              fstate->f_ax_archive,
-                              fstate->axioms,
-                              fstate->terms,
-                              fstate->freshvars,
-                              fstate->gc_terms,
-                              miniscope_limit);
-            }
-            else
-            {
-               FormulaSetCNF(fstate->f_axioms,
-                             fstate->f_ax_archive,
-                             fstate->axioms,
-                             fstate->terms,
-                             fstate->freshvars,
-                             fstate->gc_terms);
-            }
+            FormulaSetCNF2(fstate->f_axioms,
+                           fstate->f_ax_archive,
+                           fstate->axioms,
+                           fstate->terms,
+                           fstate->freshvars,
+                           miniscope_limit, FormulaDefLimit,
+                           true, true, true, true);
             if(!no_preproc)
             {
                ClauseSetPreprocess(fstate->axioms,
                                    fstate->watchlist,
                                    fstate->archive,
                                    fstate->tmp_terms,
+                                   fstate->terms,
+                                   false,
                                    eqdef_incrlimit,
                                    eqdef_maxclauses);
             }
             if(!specsig_classify)
             {
-               SpecFeaturesCompute(&features, fstate->axioms, fstate->signature);
+               SpecFeaturesCompute(&features, fstate->axioms, fstate->f_axioms,
+                                   fstate->f_ax_archive, fstate->terms);
+               features.order = raw_features.order;
+               features.goal_order = raw_features.conj_order;
+               features.num_of_definitions = raw_features.num_of_definitions;
+               features.perc_of_form_defs = raw_features.perc_of_form_defs;
                SpecFeaturesAddEval(&features, limits);
 
                if(!tptp_header)
@@ -999,7 +1027,10 @@ CLState_p process_options(int argc, char* argv[], SpecLimits_p limits)
             eqdef_incrlimit = CLStateGetIntArg(handle, arg);
             break;
       case OPT_NO_EQ_UNFOLD:
-            eqdef_incrlimit = INT_MIN;
+            eqdef_incrlimit = LONG_MIN;
+            break;
+      case OPT_SINE:
+            sine = arg;
             break;
       case OPT_FREE_NUMBERS:
             free_symb_prop = free_symb_prop|FPIsInteger|FPIsRational|FPIsFloat;
@@ -1007,9 +1038,6 @@ CLState_p process_options(int argc, char* argv[], SpecLimits_p limits)
       case OPT_FREE_OBJECTS:
             free_symb_prop = free_symb_prop|FPIsObject;
             break;
-      case OPT_DEF_CNF_OLD:
-            new_cnf = false;
-            /* Intentional fall-through */
       case OPT_DEF_CNF:
             FormulaDefLimit     = CLStateGetIntArg(handle, arg);
             break;
@@ -1018,17 +1046,17 @@ CLState_p process_options(int argc, char* argv[], SpecLimits_p limits)
             break;
       case OPT_MASK:
        mask = arg;
-       if(strlen(mask)!=13)
+       if(strlen(mask)<13)
        {
-          Error("Option -c (--class-mask) requires 13-letter "
+          Error("Option -c (--class-mask) requires at least 13-letter "
                 "string as an argument", USAGE_ERROR);
        }
        break;
       case OPT_RAW_MASK:
             raw_mask = arg;
-            if(strlen(raw_mask)!=7)
+            if(strlen(raw_mask)<11)
             {
-               Error("Option -c (--class-mask) requires 7-letter "
+               Error("Option -c (--class-mask) requires at least 11-letter "
                      "string as an argument", USAGE_ERROR);
             }
             break;
@@ -1109,6 +1137,9 @@ CLState_p process_options(int argc, char* argv[], SpecLimits_p limits)
             break;
       case OPT_FUN_LARGE_LIMIT:
             limits->fun_large_limit = CLStateGetIntArg(handle, arg);
+            break;
+      case OPT_MERGED_CLASSIFICATION:
+            cnf_timeout = CLStateGetIntArg(handle, arg);
             break;
       default:
             assert(false);

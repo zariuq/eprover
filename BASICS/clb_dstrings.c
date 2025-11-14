@@ -108,7 +108,7 @@ void DStrFree(DStr_p junk)
 //
 /----------------------------------------------------------------------*/
 
-char* DStrAppendStr(DStr_p strdes, char* newpart)
+char* DStrAppendStr(DStr_p strdes, const char* newpart)
 {
    long newlen,
       newmem;
@@ -495,6 +495,45 @@ void DStrMinimize(DStr_p strdes)
          strdes->mem = 0;
       }
    }
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: DStrFGetS()
+//
+//   fgets() analog for arbitray lenght lines. strdes is reset first.
+//   Returns char* pointer to result or NULL if EOF is encountered
+//   before any characters are read.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory, input read from fp
+//
+/----------------------------------------------------------------------*/
+
+#define DSTRGETS_CHUNK 256
+
+char* DStrFGetS(DStr_p strdes, FILE* fp)
+{
+   char buffer[DSTRGETS_CHUNK];
+
+   DStrReset(strdes);
+
+   if(fgets(buffer, DSTRGETS_CHUNK, fp))
+   {
+      DStrAppendStr(strdes, buffer);
+      while(DStrLastChar(strdes)!='\n')
+      {
+         if(!fgets(buffer, DSTRGETS_CHUNK, fp))
+         {
+            break;
+         }
+         DStrAppendStr(strdes, buffer);
+      }
+      return DStrView(strdes);
+   }
+   return NULL;
 }
 
 

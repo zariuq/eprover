@@ -1,28 +1,26 @@
 /*-----------------------------------------------------------------------
 
-File  : ccl_tcnf.c
+  File  : ccl_tcnf.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Functions for CNF conversion of a term-encoded FOF formula.
 
-  Copyright 2003,2005 by the author.
+  Copyright 2003-2024 by the author(s).
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Thu Feb 26 00:21:17 CET 2004
 
-<1> Thu Feb 26 00:21:17 CET 2004
-    New (from ccl_cnf.c)
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "ccl_tcnf.h"
-
+#include "ccl_formulafunc.h"
+#include "cte_lambda.h"
 
 
 /*---------------------------------------------------------------------*/
@@ -35,6 +33,7 @@ Changes
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
 
+TFormula_p do_simplify_decoded(TB_p terms, TFormula_p form, bool unroll_implications);
 
 /*---------------------------------------------------------------------*/
 /*                         Internal Functions                          */
@@ -97,6 +96,129 @@ TFormula_p tprop_arg_return(Sig_p sig, TFormula_p arg1, TFormula_p arg2,
 
 /*-----------------------------------------------------------------------
 //
+// Function: negate_form()
+//
+//   Negate the formula, and flatten the negation (only one step).
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static Term_p negate_form(TB_p bank, Term_p t)
+{
+   Sig_p sig = bank->sig;
+   if(!TypeIsBool(t->type))
+   {
+      return t;
+   }
+   else if (TermIsDBVar(t))
+   {
+      return TFormulaFCodeAlloc(bank, sig->not_code, t, NULL);
+   }
+
+   if(t == bank->true_term)
+   {
+      return bank->false_term;
+   }
+   if(t == bank->false_term)
+   {
+      return bank->true_term;
+   }
+   if(t->f_code == sig->not_code)
+   {
+      return t->args[0];
+   }
+   else if(t->f_code == sig->eqn_code)
+   {
+      return TFormulaFCodeAlloc(bank, sig->neqn_code, t->args[0], t->args[1]);
+   }
+   else if(t->f_code == sig->neqn_code)
+   {
+      return TFormulaFCodeAlloc(bank, sig->eqn_code, t->args[0], t->args[1]);
+   }
+   else if(t->f_code == sig->equiv_code)
+   {
+      return TFormulaFCodeAlloc(bank, sig->xor_code, t->args[0], t->args[1]);
+   }
+   else if(t->f_code == sig->xor_code)
+   {
+      return TFormulaFCodeAlloc(bank, sig->equiv_code, t->args[0], t->args[1]);
+   }
+   else
+   {
+      return TFormulaFCodeAlloc(bank, sig->not_code, t, NULL);
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: fold_and_or()
+//
+//   Make a formula which applies args to a binary symbol fc.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static Term_p fold_and_or(TB_p bank, PStack_p args, FunCode fc)
+{
+   if(PStackGetSP(args) == 1)
+   {
+      return PStackTopP(args);
+   }
+   else
+   {
+      Term_p lhs = PStackPopP(args);
+      Term_p rhs = PStackPopP(args);
+      lhs = TFormulaFCodeAlloc(bank, fc, lhs, rhs);
+      while(!PStackEmpty(args))
+      {
+         lhs = TFormulaFCodeAlloc(bank, fc, lhs, PStackPopP(args));
+      }
+      return lhs;
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: unroll_binary()
+//
+//   Puts all the arguments of binary fcode fc to args.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void unroll_binary(Term_p form, FunCode fc, PStack_p args)
+{
+   PStack_p tasks = PStackAlloc();
+   PStackPushP(tasks, form);
+
+   while(!PStackEmpty(tasks))
+   {
+      Term_p task = PStackPopP(tasks);
+      if(!TermIsDBVar(task) && task->arity == 2 && task->f_code == fc)
+      {
+         PStackPushP(tasks, task->args[1]);
+         PStackPushP(tasks, task->args[0]);
+      }
+      else
+      {
+         PStackPushP(args, task);
+      }
+   }
+
+   PStackFree(tasks);
+}
+
+/*-----------------------------------------------------------------------
+//
 // Function: troot_nnf()
 //
 //   Apply all NNF-transformation rules that can be applied at the
@@ -127,6 +249,20 @@ TFormula_p troot_nnf(TB_p terms, TFormula_p form, int polarity)
             handle = TFormulaFCodeAlloc(terms, f_code,
                                         form->args[0]->args[0],
                                         form->args[0]->args[1]);
+         }
+         else if(TermIsTrueTerm(form->args[0]))
+         {
+            handle = TFormulaFCodeAlloc(terms, terms->sig->neqn_code,
+                                        form->args[0],
+                                        form->args[0]);
+
+         }
+         else if(TermIsFalseTerm(form->args[0]))
+         {
+            handle = TFormulaFCodeAlloc(terms, terms->sig->eqn_code,
+                                        form->args[0],
+                                        form->args[0]);
+
          }
          else if(form->args[0]->f_code == terms->sig->not_code)
          {
@@ -246,16 +382,22 @@ TFormula_p tformula_rek_skolemize(TB_p terms, TFormula_p form,
    {
       /* All is well */
    }
-   else if(TFormulaIsLiteral(terms->sig, form))
+   else if(TFormulaIsLiteral(terms->sig, form) ||
+           TypeIsArrow(form->type))
    {
       form = TFormulaCopy(terms, form);
+   }
+   else if(!SigIsLogicalSymbol(terms->sig, form->f_code) &&
+           form->type == terms->sig->type_bank->bool_type)
+   {
+      handle = TFormulaCopy(terms, form);
    }
    else if(form->f_code == terms->sig->qex_code)
    {
       var = form->args[0];
-      assert(TermIsVar(var));
+      assert(TermIsFreeVar(var));
       assert(!var->binding);
-      sk_term = TBAllocNewSkolem(terms, free_vars, var->sort);
+      sk_term = TBAllocNewSkolem(terms, free_vars, var->type);
       var->binding = sk_term;
       form = tformula_rek_skolemize(terms, form->args[1],
                                     free_vars);
@@ -264,7 +406,7 @@ TFormula_p tformula_rek_skolemize(TB_p terms, TFormula_p form,
    else if(form->f_code == terms->sig->qall_code)
    {
       var = form->args[0];
-      assert(TermIsVar(var));
+      assert(TermIsFreeVar(var));
       assert(!var->binding);
       PStackPushP(free_vars, var);
       handle = tformula_rek_skolemize(terms, form->args[1],
@@ -299,8 +441,8 @@ TFormula_p tformula_rek_skolemize(TB_p terms, TFormula_p form,
 //
 // Function: tformula_rename_test()
 //
-//   Return true if formula|i should be renamed, false
-//   otherwise. Polarity is the polarity of root, not
+//   Return true if the formula at argument position i should be
+//   renamed, false otherwise. Polarity is the polarity of root, not
 //   root|i. def_limit determines how often a subformula can be
 //   replicated before it is renamed.
 //
@@ -518,7 +660,7 @@ static bool tform_mark_varocc(TFormula_p form, Term_p var, TermProperties proc)
    }
    res = TermCellQueryProp(form, TPCheckFlag);
 
-   //printf("# FCode: %ld VCode: %ld, Mark: %d  Real: %d\n",
+   //printf(COMCHAR" FCode: %ld VCode: %ld, Mark: %d  Real: %d\n",
    //       form->f_code, var->f_code,
    //       res, TBTermIsSubterm(form, var));
    assert(res == TBTermIsSubterm(form,var));
@@ -646,6 +788,466 @@ static TFormula_p miniscope_qall(TB_p terms, TFormula_p form, Term_p var,
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: tform_find_miniscopeable()
+//
+//   Find all maximal miniscopable subformulas. A formula is
+//   miniscopable, if it has at most limit subformulae, starts with a
+//   universal quantifier, and contains an existential quantifier (we
+//   only miniscope with the goal of moving existential quantifier out
+//   of the scope of universal quantifiers - and that not at all
+//   costs ;-). Return value is the size, candidates are stored in the
+//   ptree at candidates, and the existance of an existential
+//   quantifier is returned via *exq. Sometime I'm longing for
+//   tuples...
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+long tform_find_miniscopeable(Sig_p sig, TFormula_p form, long limit,
+                              PTree_p *candidates, bool *exq)
+{
+   bool lexq = false;
+   long size;
+   PTree_p lcands = NULL;
+
+   assert(!TermIsFreeVar(form));
+
+   if(!form->v_count)
+   {
+      return LONG_MAX;
+   }
+   if(TFormulaIsLiteral(sig, form) || TypeIsArrow(form->type))
+   {
+      return 1;
+   }
+   if(TFormulaIsQuantified(sig, form))
+   {
+      size = 1+tform_find_miniscopeable(sig, form->args[1], limit, &lcands,  &lexq);
+      if(form->f_code == sig->qex_code)
+      {
+         *exq = true;
+         PTreeMerge(candidates, lcands);
+      }
+      else /* Universal quantifier */
+      {
+         if(size<=limit && lexq)
+         {
+            PTreeFree(lcands);
+            PTreeStore(candidates, form);
+         }
+         else
+         {
+            PTreeMerge(candidates, lcands);
+         }
+         *exq = lexq;
+      }
+   }
+   else
+   {
+      size = 1;
+      if(TFormulaHasSubForm1(sig, form))
+      {
+         size += size+tform_find_miniscopeable(sig, form->args[0],
+                                               limit, &lcands,  &lexq);
+         PTreeMerge(candidates, lcands);
+         lcands = NULL;
+         *exq |= lexq;
+      }
+      if(TFormulaHasSubForm2(sig, form))
+      {
+         size += size+tform_find_miniscopeable(sig, form->args[1],
+                                               limit, &lcands,  &lexq);
+         PTreeMerge(candidates, lcands);
+         *exq |= lexq;
+      }
+   }
+   return size;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: tform_copy_mod()
+//
+//   Copy a formula, following "binding" when it is set. Ground
+//   formumas, variables, and literals are returned as-is.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p tform_copy_mod(TB_p terms, TFormula_p form)
+{
+   TFormula_p arg1=NULL, arg2=NULL;
+   bool changed = false;
+
+   if(TFormulaIsLiteral(terms->sig, form)
+      ||TypeIsArrow(form->type)
+      ||!form->v_count
+      ||TermIsFreeVar(form))
+   {
+      return form;
+   }
+   if(form->binding)
+   {
+      return form->binding;
+   }
+   if(TFormulaHasSubForm1(terms->sig, form))
+   {
+      arg1 = tform_copy_mod(terms, form->args[0]);
+      changed |= arg1!=form->args[0];
+   }
+   if(TFormulaHasSubForm2(terms->sig, form))
+   {
+      arg2 = tform_copy_mod(terms, form->args[1]);
+      changed |= arg2!=form->args[1];
+   }
+   if(changed)
+   {
+      form = TFormulaFCodeAlloc(terms, form->f_code, arg1, arg2);
+   }
+   return form;
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: do_simplify_decoded()
+//
+//   Function that actually performs the simplification on decoded formulas.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+// lifted function that cannot be declared locally (anonymously)
+static Term_p simplify_args(TB_p bank, Term_p t, bool unroll_implications)
+{
+   if(TermIsAnyVar(t) || t->arity == 0)
+   {
+      return t;
+   }
+   else
+   {
+      Term_p res = TermTopCopyWithoutArgs(t);
+      bool changed = false;
+      for(int i=0; i<t->arity; i++)
+      {
+         res->args[i] = do_simplify_decoded(bank, t->args[i], unroll_implications);
+         changed = changed || res->args[i] != t->args[i];
+      }
+
+      if(changed)
+      {
+         res = TBTermTopInsert(bank, res);
+      }
+      else
+      {
+         TermTopFree(res);
+         res = t;
+      }
+
+      return res;
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function:
+//
+//
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+// lifted function that cannot be declared locally (anonymously)
+static int term_compare(const void* v1, const void* v2)
+{
+   const IntOrP* e1 = (const IntOrP*) v1;
+   const IntOrP* e2 = (const IntOrP*) v2;
+   int res = PCmp(e1->p_val, e2->p_val);
+
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: do_simplify_decoded()
+//
+//
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p do_simplify_decoded(TB_p terms, TFormula_p form, bool unroll_implications)
+{
+   // making sure that no comparisons below
+   // will be invalid because something is DB var
+   if(TermIsDBVar(form))
+   {
+      return form;
+   }
+
+   assert(terms);
+   Sig_p sig = terms->sig;
+
+   Term_p res = form;
+   if((form->f_code == sig->or_code ||
+       form->f_code == sig->and_code))
+   {
+      Term_p neutral_element =
+         form->f_code == sig->or_code ? terms->false_term : terms->true_term;
+      Term_p asbsorbing_element =
+         form->f_code == sig->or_code ? terms->true_term : terms->false_term;
+      if(form->arity == 1)
+      {
+         form = simplify_args(terms, form, true);
+         Type_p bool_ty = terms->sig->type_bank->bool_type;
+         if (form->args[0] == neutral_element)
+         {
+            res = CloseWithDBVar(terms, bool_ty,
+                                 TBRequestDBVar(terms, bool_ty, 0));
+         }
+         else if (form->args[0] == asbsorbing_element)
+         {
+            res = CloseWithDBVar(terms, bool_ty, asbsorbing_element);
+         }
+      }
+      else if(form->arity == 2)
+      {
+         res = NULL;
+         bool changed = false;
+         PStack_p args = PStackAlloc();
+         unroll_binary(form, form->f_code, args);
+
+         PStack_p res_args = PStackAlloc();
+         for(PStackPointer i=0; !res && i<PStackGetSP(args); i++)
+         {
+            Term_p arg = PStackElementP(args, i);
+            Term_p simplified = do_simplify_decoded(terms, arg, unroll_implications);
+            if(arg!=simplified)
+            {
+               changed=true;
+               arg = simplified;
+            }
+
+            if(arg != neutral_element)
+            {
+               if(arg != asbsorbing_element)
+               {
+                  PStackPushP(res_args, arg);
+               }
+               else
+               {
+                  res = asbsorbing_element;
+               }
+            }
+            else
+            {
+               changed = true;
+            }
+         }
+         if(!res)
+         {
+            PStackSort(res_args, term_compare);
+            if(!PStackEmpty(res_args))
+            {
+               // removing duplicates;
+               PStackReset(args);
+               PStackPushP(args, PStackElementP(res_args, 0));
+               for(PStackPointer i=1; i < PStackGetSP(res_args); i++)
+               {
+                  if(PStackElementP(res_args, i) != PStackElementP(res_args, i-1))
+                  {
+                     PStackPushP(args, PStackElementP(res_args, i));
+                  }
+                  else
+                  {
+                     changed = true;
+                  }
+               }
+               SWAP(args, res_args);
+            }
+
+
+            for(PStackPointer i=0; !res && i<PStackGetSP(res_args); i++)
+            {
+               Term_p neg_arg = negate_form(terms, PStackElementP(res_args, i));
+               IntOrP neg_arg_key = {.p_val = neg_arg};
+               Term_p found =
+                  bsearch(&neg_arg_key, res_args->stack, res_args->current,
+                          sizeof(IntOrP), term_compare);
+               if(found)
+               {
+                  res = asbsorbing_element;
+               }
+            }
+
+            if(!res)
+            {
+               if(!changed)
+               {
+                  res = form;
+               }
+               else
+               {
+                  if(PStackEmpty(res_args))
+                  {
+                     res = neutral_element;
+                  }
+                  else
+                  {
+                     res = fold_and_or(terms, res_args, form->f_code);
+                  }
+               }
+            }
+         }
+         PStackFree(res_args);
+         PStackFree(args);
+      }
+   }
+   else if(form->f_code == sig->not_code)
+   {
+      if(form->arity == 1)
+      {
+         res = negate_form(terms, form->args[0]);
+      }
+   }
+   else if(form->f_code == sig->impl_code)
+   {
+      form = simplify_args(terms, form,
+                           // unrolling implications only at the top level!
+                           unroll_implications &&
+                           (form->arity != 2 ||
+                            form->args[1]->f_code != sig->impl_code));
+      if(form->arity == 2)
+      {
+         res = NULL;
+         if(unroll_implications)
+         {
+            PStack_p precedent = PStackAlloc();
+            PStack_p consequent = PStackAlloc();
+
+            Term_p tmp = form;
+            while(tmp->f_code == sig->impl_code)
+            {
+               unroll_binary(tmp->args[0], sig->and_code, precedent);
+               tmp = tmp->args[1];
+            }
+
+            unroll_binary(tmp, sig->or_code, consequent);
+
+            PStackSort(precedent, term_compare);
+
+            for(long i=0; !res && i < PStackGetSP(consequent); i++)
+            {
+               IntOrP arg_key = {.p_val = PStackElementP(consequent, i)};
+               Term_p found =
+                  bsearch(&arg_key, precedent->stack,
+                          precedent->current, sizeof(IntOrP), term_compare);
+               if(found)
+               {
+                  res = terms->true_term;
+               }
+            }
+
+            PStackFree(precedent);
+            PStackFree(consequent);
+         }
+
+         if(!res)
+         {
+            Term_p p = form->args[0], c = form->args[1];
+
+            if(p == c || p == terms->false_term || c == terms->true_term)
+            {
+               res = terms->true_term;
+            }
+            else if(c == negate_form(terms, p) || p == negate_form(terms, c)
+                    || p == terms->true_term)
+            {
+               res = c;
+            }
+            else if(c == terms->false_term)
+            {
+               res = negate_form(terms, p);
+            }
+            else
+            {
+               res = form;
+            }
+         }
+      }
+   }
+   else if (form->f_code == sig->equiv_code ||
+            form->f_code == sig->xor_code ||
+            form->f_code == sig->eqn_code ||
+            form->f_code == sig->neqn_code)
+   {
+      form = simplify_args(terms, form, true);
+      if(form->arity == 2)
+      {
+         bool negative = form->f_code == sig->xor_code
+                         || form->f_code == sig->neqn_code;
+
+         if(form->args[0] == form->args[1])
+         {
+            res = negative ? terms->false_term : terms->true_term;
+         }
+         else if(form->args[0] == terms->true_term)
+         {
+            res = negative ? negate_form(terms, form->args[1]) : form->args[1];
+         }
+         else if(form->args[1] == terms->true_term)
+         {
+            res = negative ? negate_form(terms, form->args[0]) : form->args[0];
+         }
+         else if(form->args[0] == terms->false_term)
+         {
+            res = negative ? form->args[1] : negate_form(terms, form->args[1]);
+         }
+         else if(form->args[1] == terms->false_term)
+         {
+            res = negative ? form->args[0] : negate_form(terms, form->args[0]);
+         }
+      }
+   }
+   else if (form->f_code == sig->qex_code ||
+            form->f_code == sig->qall_code)
+   {
+      form = simplify_args(terms, form, true);
+      if(form->arity == 1 && TermIsLambda(form->args[0]))
+      {
+         Term_p matrix = form->args[0]->args[1];
+         assert(TypeIsBool(matrix->type));
+         if(TermIsDBClosed(matrix))
+         {
+            res = matrix;
+         }
+      }
+   }
+   else
+   {
+      res = simplify_args(terms, form, true);
+   }
+   return res;
+}
 
 
 /*---------------------------------------------------------------------*/
@@ -659,7 +1261,7 @@ static TFormula_p miniscope_qall(TB_p terms, TFormula_p form, Term_p var,
 //
 //   Given a formula, estimate how many clauses would be generated by
 //   it. Assumes that formulas with TPCheckFlag are renamed into
-//   atoms. If too many formulas result, just return
+//   atoms. If too many clauses result, just return
 //   TFORM_MANY_CLAUSES.
 //
 // Variables: -
@@ -675,13 +1277,28 @@ long TFormulaEstimateClauses(TB_p bank, TFormula_p form, bool pos)
 {
    long posres1, posres2, negres1, negres2, res=0;
 
-   assert(bank && form);
+   assert(bank);
+   assert(form);
    assert((pos == true) || (pos == false));
 
    /* printf("Estimating: ");TBPrintTermFull(stdout, bank, form);*/
 
    if(TermCellQueryProp(form, TPCheckFlag) ||
-      TFormulaIsLiteral(bank->sig, form))
+      TFormulaIsLiteral(bank->sig, form) ||
+      // partially applied formula
+      TypeIsArrow(form->type))
+   {
+      return 1;
+   }
+   if(TermIsTrueTerm(form))
+   {
+      return 0;
+   }
+   if(TermIsFalseTerm(form))
+   {
+      return 1;
+   }
+   if(TermIsAppliedFreeVar(form))
    {
       return 1;
    }
@@ -737,7 +1354,15 @@ long TFormulaEstimateClauses(TB_p bank, TFormula_p form, bool pos)
       }
       else
       {
+         return 1;
+#ifndef NDEBUG
+         fprintf(stdout, COMCHAR" Error in ");
+         TermPrintDbg(stdout, form, bank->sig, DEREF_NEVER);
+         fprintf(stdout, "\n");
+         TermPrettyPrintSimple(stdout, form, bank->sig, 0);
+         fprintf(stdout, "\n");
          assert(false && "Formula not in correct simplified form");
+#endif
       }
    }
    else
@@ -792,7 +1417,15 @@ long TFormulaEstimateClauses(TB_p bank, TFormula_p form, bool pos)
       }
       else
       {
+         return 1;
+#ifndef NDEBUG
+         fprintf(stdout, COMCHAR" Error in ");
+         TermPrintDbg(stdout, form, bank->sig, DEREF_NEVER);
+         fprintf(stdout, "\n");
+         TermPrettyPrintSimple(stdout, form, bank->sig, 0);
+         fprintf(stdout, "\n");
          assert(false && "Formula not in correct simplified form");
+#endif
       }
    }
    if(res > TFORM_MANY_LIMIT)
@@ -844,9 +1477,9 @@ TFormula_p TFormulaDefRename(TB_p bank, TFormula_p form, int polarity,
       VarBankVarsSetProp(bank->vars, TPIsFreeVar);
       TFormulaCollectFreeVars(bank, form, &free_vars);
       PTreeToPStack(var_stack, free_vars);
-      /* printf("# Found %d free variables\n", PStackGetSP(var_stack)); */
+      /* printf(COMCHAR" Found %d free variables\n", PStackGetSP(var_stack)); */
 
-      rename_atom = TBAllocNewSkolem(bank, var_stack, STBool);
+      rename_atom = TBAllocNewSkolem(bank, var_stack, bank->sig->type_bank->bool_type);
       rename_atom = EqnTermsTBTermEncode(bank, rename_atom,
                                          bank->true_term, true, PENormal);
       PStackFree(var_stack);
@@ -890,7 +1523,7 @@ void TFormulaFindDefs(TB_p bank, TFormula_p form, int polarity,
    assert((polarity<=1) && (polarity >=-1));
    //printf("TFormulaFindDefs(%ld)...\n",TermDepth(form));
 
-   if(TFormulaIsLiteral(bank->sig, form))
+   if(TFormulaIsLiteral(bank->sig, form) || TypeIsArrow(form->type))
    {
       return;
    }
@@ -991,7 +1624,12 @@ TFormula_p TFormulaCopyDef(TB_p bank, TFormula_p form, long blocked,
    NumXTree_p def_entry;
    long      realdef;
 
-   if(TFormulaIsLiteral(bank->sig, form))
+   if(TFormulaIsLiteral(bank->sig, form) ||
+      TermIsAppliedFreeVar(form) ||
+      TypeIsArrow(form->type) ||
+      TermIsTrueTerm(form) ||
+      TermIsFalseTerm(form) ||
+      !SigIsLogicalSymbol(bank->sig, form->f_code))
    {
       res = form;
    }
@@ -1060,6 +1698,103 @@ TFormula_p TFormulaNegAlloc(TB_p terms, TFormula_p form)
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: TFormulaExpandLiterals()
+//
+//   - Make all negation signs explicit  - $neqn(a,b)=> ~$eqn(a,b)
+//   - Expand literals with Boolean operands - $eqn(x,y) => x <=> y.
+//
+//   This is used before FOOL-Unrolling, to clearly identify Boolean
+//   positions and make sure that unrolling happens at the right
+//   polarity.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p TFormulaExpandLiterals(TB_p terms, TFormula_p form)
+{
+   int i;
+   TFormula_p handle, arg;
+   bool changed = false;
+
+   /* printf("TFormulaExpandLiterals ["); */
+   /* TermPrettyPrintSimple(stdout, form, terms->sig, 0); */
+   /* printf(" ]\n"); */
+
+   if(TermIsDBVar(form))
+   {
+      return form;
+   }
+
+   if(form->f_code == terms->sig->neqn_code)
+   {
+      handle = TermTopCopy(form);
+      handle->f_code = terms->sig->eqn_code;
+      handle = TBTermTopInsert(terms, handle);
+      form = TFormulaFCodeAlloc(terms, terms->sig->not_code, handle, NULL);
+   }
+   handle = TermTopCopyWithoutArgs(form);
+   for(i=0; i<form->arity; i++)
+   {
+      arg = TFormulaExpandLiterals(terms, form->args[i]);
+      handle->args[i] = arg;
+      changed |= (arg!=form->args[i]);
+   }
+   if(changed)
+   {
+      form = TBTermTopInsert(terms, handle);
+   }
+   else
+   {
+      TermTopFree(handle);
+   }
+   if((form->arity==2)&&
+      (form->f_code == terms->sig->eqn_code) &&
+      (form->args[0]->type == terms->sig->type_bank->bool_type))
+   {
+      // Don't expand real literals
+      if(!TermIsFreeVar(form->args[0]) && form->args[1] != terms->true_term)
+      {
+         form = TFormulaFCodeAlloc(terms, terms->sig->equiv_code,
+                                   form->args[0], form->args[1]);
+      }
+      else if(!TermIsFreeVar(form->args[0]) &&
+              (form->args[0]->f_code < terms->sig->internal_symbols) &&
+              (form->args[0]->f_code != terms->sig->answer_code))
+      {
+         assert(form->args[1] == terms->true_term);
+         form = form->args[0];
+      }
+   }
+   /* printf("TFormulaExpandLiterals end ["); */
+   /* TermPrettyPrintSimple(stdout, form, terms->sig, 0); */
+   /* printf(" ]\n"); */
+   return form;
+}
+
+#ifdef NEVER_DEFINED
+/*-----------------------------------------------------------------------
+//
+// Function: TFormulaReEncodeLiterals()
+//
+//   Find non-trivial Boolean terms and re-encode them as
+//   equations/disequations.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p TFormulaReEncodeLiterals(TB_p terms, TFormula_p form)
+{
+   return form;
+}
+#endif
 
 /*-----------------------------------------------------------------------
 //
@@ -1076,13 +1811,16 @@ TFormula_p TFormulaNegAlloc(TB_p terms, TFormula_p form)
 //   P -> P => T   P -> T => T    P -> F => ~P
 //   ...
 //
+//   We only check for redundant quantifiers in "small" formulas
+//   (weight less than quopt_limit)
+//
 // Global Variables: -
 //
 // Side Effects    : -
 //
 /----------------------------------------------------------------------*/
 
-TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
+TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, long quopt_limit)
 {
    TFormula_p handle, arg1=NULL, arg2=NULL, newform;
    FunCode f_code;
@@ -1092,13 +1830,13 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
 
    // printf("Simplify %p %ld: ", form, form->weight);/* TFormulaTPTPPrint(stdout, terms, form, true, false)*/;printf("\n");
 
-   if(TFormulaIsLiteral(terms->sig, form))
+   if(TFormulaIsLiteral(terms->sig, form)||TypeIsArrow(form->type))
    {
       return form;
    }
    if(TFormulaHasSubForm1(terms->sig,form))
    {
-      arg1 = TFormulaSimplify(terms, form->args[0], full_simpl);
+      arg1 = TFormulaSimplify(terms, form->args[0], quopt_limit);
       modified = arg1!=form->args[0];
    }
    else if(TFormulaIsQuantified(terms->sig, form))
@@ -1109,7 +1847,7 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
    if(TFormulaHasSubForm2(terms->sig, form)||
       TFormulaIsQuantified(terms->sig, form))
    {
-      arg2 = TFormulaSimplify(terms, form->args[1], full_simpl);
+      arg2 = TFormulaSimplify(terms, form->args[1], quopt_limit);
       modified |= arg2!=form->args[1];
    }
    if(modified)
@@ -1220,13 +1958,13 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
                                      form->args[0], form->args[1]);
          newform = TFormulaFCodeAlloc(terms, terms->sig->not_code,
                                       handle, NULL);
-         newform =  TFormulaSimplify(terms, newform, full_simpl);
+         newform =  TFormulaSimplify(terms, newform, quopt_limit);
       }
       else if(form->f_code == terms->sig->bimpl_code)
       {
          newform = TFormulaFCodeAlloc(terms, terms->sig->impl_code,
                                       form->args[1], form->args[0]);
-         newform = TFormulaSimplify(terms, newform, full_simpl);
+         newform = TFormulaSimplify(terms, newform, quopt_limit);
       }
       else if(form->f_code == terms->sig->nor_code)
       {
@@ -1234,7 +1972,7 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
                                      form->args[0], form->args[1]);
          newform = TFormulaFCodeAlloc(terms, terms->sig->not_code,
                                       handle, NULL);
-         newform =  TFormulaSimplify(terms, newform, full_simpl);
+         newform =  TFormulaSimplify(terms, newform, quopt_limit);
       }
       else if(form->f_code == terms->sig->nand_code)
       {
@@ -1242,18 +1980,16 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
                                      form->args[0], form->args[1]);
          newform = TFormulaFCodeAlloc(terms, terms->sig->not_code,
                                       handle, NULL);
-         newform =  TFormulaSimplify(terms, newform, full_simpl);
+         newform =  TFormulaSimplify(terms, newform, quopt_limit);
       }
-      if(full_simpl)
+      else if((form->f_code == terms->sig->qex_code)||
+              (form->f_code == terms->sig->qall_code))
       {
-         // printf("Bad\n");
-         if((form->f_code == terms->sig->qex_code)||
-            (form->f_code == terms->sig->qall_code))
+         if(!form->v_count ||
+            ((form->weight<=quopt_limit) &&
+             !TFormulaVarIsFree(terms, form->args[1], form->args[0])))
          {
-            if(!TFormulaVarIsFree(terms, form->args[1], form->args[0]))
-            {
-               newform = form->args[1];
-            }
+            newform = form->args[1];
          }
       }
       if(newform!=form)
@@ -1263,6 +1999,25 @@ TFormula_p TFormulaSimplify(TB_p terms, TFormula_p form, bool full_simpl)
       }
    }
    return newform;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TFormulaSimplifyDecoded()
+//
+//    Like TFromulaSimplify, but works on decoded formulas and performs
+//    some more simplifications [http://ceur-ws.org/Vol-2752/paper11.pdf]
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p TFormulaSimplifyDecoded(TB_p terms, TFormula_p form)
+{
+   Term_p res = do_simplify_decoded(terms, form, true);
+   return res;
 }
 
 /*-----------------------------------------------------------------------
@@ -1326,15 +2081,36 @@ TFormula_p TFormulaNNF(TB_p terms, TFormula_p form, int polarity)
                                       handle, handle2);
          }
       }
+      else if(TermIsTrueTerm(form))
+      {
+         form = TFormulaFCodeAlloc(terms, terms->sig->eqn_code, form, form);
+      }
+      else if(TermIsFalseTerm(form))
+      {
+         form = TFormulaFCodeAlloc(terms, terms->sig->neqn_code, form, form);
+      }
+      else if(TermIsAppliedFreeVar(form))
+      {
+         form = TFormulaFCodeAlloc(terms, terms->sig->eqn_code, form, terms->true_term);
+      }
       else
       {
-         assert(TFormulaIsLiteral(terms->sig, form)
-                && "Top level term not in normal form");
+         form = EncodePredicateAsEqn(terms, form);
+         // if(!TFormulaIsLiteral(terms->sig, form))
+         // {
+         //    DBG_TPRINT(stderr, "error: ", form, ".\n");
+         //    DBG_PRINT(stderr, "type: ", TypePrintTSTP(stderr, terms->sig->type_bank, form->type), ".\n");
+         // }
+         /* assert(TFormulaIsLiteral(terms->sig, form) */
+         /*        && "Top level term not in normal form"); */
       }
    }
    assert(form);
    return form;
 }
+
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -1434,8 +2210,9 @@ TFormula_p TFormulaMiniScope(TB_p terms, TFormula_p form)
 // Function: TFormulaMiniScope2()
 //
 //   Perform mini-scoping, i.e. move quantors inward as far as
-//   possible. Assumes that variables for each quantor are unique, and
-//   that the formula is in CNF.
+//   possible. Assumes that variables for each quantifier are unique,
+//   and that the formula is in NNF. Only a finite amount of work is
+//   spent on the formula (as defined by miniscope_limit).
 //
 // Global Variables: -
 //
@@ -1459,7 +2236,7 @@ TFormula_p TFormulaMiniScope2(TB_p terms, TFormula_p form,
    while(!PStackEmpty(prenex))
    {
       var = PStackPopP(prenex);
-      //printf("# MiniScope ");TermPrint(stdout, var, terms->sig, DEREF_NEVER);printf("\n");
+      //printf(COMCHAR" MiniScope ");TermPrint(stdout, var, terms->sig, DEREF_NEVER);printf("\n");
       quantor = PStackPopInt(prenex);
 
       if(miniscope_limit)
@@ -1494,6 +2271,62 @@ TFormula_p TFormulaMiniScope2(TB_p terms, TFormula_p form,
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: TFormulaMiniScope3()
+//
+//   Perform (conditional) mini-scoping, i.e. move quantors inward as
+//   far as possible if there are "small" subformulas that might
+//   profit from miniscoping. Assumes that variables for each
+//   quantifier are unique, and that the formula is in NNF.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+TFormula_p TFormulaMiniScope3(TB_p terms, TFormula_p form,
+                              long miniscope_limit)
+{
+   PTree_p    ms_forms = NULL, entry;
+   bool       exq = false;
+   TFormula_p cand;
+
+   tform_find_miniscopeable(terms->sig, form, miniscope_limit,
+                            &ms_forms, &exq);
+
+   if(ms_forms)
+   {
+      assert(exq);
+      PStack_p iter;
+
+      // printf(COMCHAR" Found %ld positions\n", PTreeNodes(ms_forms));
+      iter = PTreeTraverseInit(ms_forms);
+      while((entry = PTreeTraverseNext(iter)))
+      {
+         cand = entry->key;
+         assert(!cand->binding);
+         cand->binding = TFormulaMiniScope(terms, cand);
+      }
+      PTreeTraverseExit(iter);
+
+      form = tform_copy_mod(terms, form);
+
+      iter = PTreeTraverseInit(ms_forms);
+      while((entry = PTreeTraverseNext(iter)))
+      {
+         cand = entry->key;
+         cand->binding = NULL;
+      }
+      PTreeTraverseExit(iter);
+   }
+   PTreeFree(ms_forms);
+
+   return form;
+}
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -1514,17 +2347,32 @@ TFormula_p TFormulaMiniScope2(TB_p terms, TFormula_p form,
 
 TFormula_p TFormulaVarRename(TB_p terms, TFormula_p form)
 {
+   assert(!TermIsAppliedFreeVar(form));
    Term_p old_var = NULL, new_var = NULL;
    TFormula_p handle = NULL, arg1=NULL, arg2=NULL;
 
    if(TFormulaIsQuantified(terms->sig, form))
    {
       old_var = form->args[0]->binding;
-      new_var = VarBankGetFreshVar(terms->vars, form->args[0]->sort);
+      new_var = VarBankGetFreshVar(terms->vars, form->args[0]->type);
       assert(new_var != form->args[0]);
       form->args[0]->binding = new_var;
    }
-   if(TFormulaIsLiteral(terms->sig, form))
+   if(form->f_code == SIG_LET_CODE || form->f_code == SIG_ITE_CODE)
+   {
+      TFormula_p newform = TermTopCopyWithoutArgs(form);
+      for(long i=0; i < newform->arity; i++)
+      {
+         newform->args[i] = TFormulaVarRename(terms, form->args[i]);
+      }
+      handle = TBTermTopInsert(terms, newform);
+   }
+   else if(TFormulaIsLiteral(terms->sig, form) || TypeIsArrow(form->type))
+   {
+      handle = TFormulaCopy(terms, form);
+   }
+   else if(!SigIsLogicalSymbol(terms->sig, form->f_code) &&
+           form->type == terms->sig->type_bank->bool_type)
    {
       handle = TFormulaCopy(terms, form);
    }
@@ -1576,6 +2424,8 @@ TFormula_p TFormulaSkolemizeOutermost(TB_p terms, TFormula_p form)
    PStack_p  var_stack = PStackAlloc();
    Term_p    var;
 
+   /* The next line should now be unnecessary, since formulas need to
+      be closed. But let's be conservative for now... */
    TFormulaCollectFreeVars(terms, form, &free_vars);
    while(free_vars)
    {
@@ -1666,8 +2516,6 @@ TFormula_p TFormulaShiftQuantors2(TB_p terms, TFormula_p form)
 }
 
 
-
-
 /*-----------------------------------------------------------------------
 //
 // Function: TFormulaDistributeDisjunctions()
@@ -1677,7 +2525,7 @@ TFormula_p TFormulaShiftQuantors2(TB_p terms, TFormula_p form)
 //
 // Global Variables: -
 //
-// Side Effects    : May destroy formula
+// Side Effects    : Rebuilds formula
 //
 /----------------------------------------------------------------------*/
 
@@ -1685,6 +2533,22 @@ TFormula_p TFormulaDistributeDisjunctions(TB_p terms, TFormula_p form)
 {
    TFormula_p handle, narg1=NULL, narg2=NULL;
    bool change = false;
+   // formula is in NNF
+
+   if(TermIsDBVar(form))
+   {
+      return form;
+   }
+   assert(TFormulaIsQuantified(terms->sig, form) ||
+          form->f_code == terms->sig->or_code ||
+          form->f_code == terms->sig->and_code ||
+          TFormulaIsLiteral(terms->sig, form) ||
+          TermIsTrueTerm(form) ||
+          TermIsFalseTerm(form));
+
+   //printf("TFormulaDistributeDisjunctions: ");
+   //TFormulaTPTPPrint(GlobalOut, terms, form, true, false);
+   //printf("\n");
 
    if(TFormulaHasSubForm1(terms->sig, form))
    {
@@ -1708,7 +2572,8 @@ TFormula_p TFormulaDistributeDisjunctions(TB_p terms, TFormula_p form)
 
    if(form->f_code == terms->sig->or_code)
    {
-      if(form->args[0]->f_code == terms->sig->and_code)
+      if(!TermIsDBVar(form->args[0]) &&
+         form->args[0]->f_code == terms->sig->and_code)
       {  /* or(and(f1,f2), f3) -> and(or(f1,f3), or(f2, f3) */
          narg1 = TFormulaFCodeAlloc(terms, terms->sig->or_code,
                                     form->args[0]->args[0], form->args[1]);
@@ -1718,7 +2583,8 @@ TFormula_p TFormulaDistributeDisjunctions(TB_p terms, TFormula_p form)
                                      narg1, narg2);
          form = TFormulaDistributeDisjunctions(terms, handle);
       }
-      else if(form->args[1]->f_code == terms->sig->and_code)
+      else if(!TermIsDBVar(form->args[1]) &&
+              form->args[1]->f_code == terms->sig->and_code)
       {
          narg2 = TFormulaFCodeAlloc(terms, terms->sig->or_code,
                                     form->args[1]->args[1], form->args[0]);
@@ -1749,13 +2615,12 @@ TFormula_p TFormulaDistributeDisjunctions(TB_p terms, TFormula_p form)
 void WTFormulaConjunctiveNF(WFormula_p form, TB_p terms)
 {
    TFormula_p handle;
-   FunCode   max_var;
 
    /*printf("Start: ");
    WFormulaPrint(GlobalOut, form, true);
    printf("\n");*/
 
-   handle = TFormulaSimplify(terms, form->tformula, true);
+   handle = TFormulaSimplify(terms, form->tformula, 1000);
 
    if(handle!=form->tformula)
    {
@@ -1778,7 +2643,7 @@ void WTFormulaConjunctiveNF(WFormula_p form, TB_p terms)
       DocFormulaModificationDefault(form, inf_shift_quantors);
       WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL);
    }
-   max_var = TFormulaFindMaxVarCode(form->tformula);
+   TFormulaFindMaxVarCode(form->tformula);
    VarBankSetVCountsToUsed(terms->vars);
    handle = TFormulaVarRename(terms, form->tformula);
 
@@ -1788,7 +2653,6 @@ void WTFormulaConjunctiveNF(WFormula_p form, TB_p terms)
       DocFormulaModificationDefault(form, inf_var_rename);
       WFormulaPushDerivation(form, DCVarRename, NULL, NULL);
    }
-   VarBankVarsSetProp(terms->vars, TPIsFreeVar);
    handle = TFormulaSkolemizeOutermost(terms, form->tformula);
    if(handle!=form->tformula)
    {
@@ -1816,9 +2680,134 @@ void WTFormulaConjunctiveNF(WFormula_p form, TB_p terms)
 
 
 
+/* /\*----------------------------------------------------------------------- */
+/* // */
+/* // Function: WTFormulaConjunctiveNF2() */
+/* // */
+/* //   Transform a formula into Conjunctive Normal Form. */
+/* // */
+/* // Global Variables: - */
+/* // */
+/* // Side Effects    : - */
+/* // */
+/* /----------------------------------------------------------------------*\/ */
+
+/* void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms, */
+/*                              long miniscope_limit, bool unroll_fool) */
+/* { */
+/*    TFormula_p handle; */
+
+/*    // printf(COMCHAR" Start: "); WFormulaPrint(GlobalOut, form, true); printf("\n"); */
+
+/*    handle = TFormulaSimplify(terms, form->tformula, 0); */
+
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_fof_simpl); */
+/*       WFormulaPushDerivation(form, DCFofSimplify, NULL, NULL); */
+/*    } */
+/*    // printf(COMCHAR" Simplified\n"); */
+
+/*    handle = TFormulaNNF(terms, form->tformula, 1); */
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_fof_nnf); */
+/*       WFormulaPushDerivation(form, DCFNNF, NULL, NULL); */
+/*    } */
+/*    //printf(COMCHAR" NNFed\n"); */
+
+
+/*    TFormulaFindMaxVarCode(form->tformula); */
+/*    VarBankSetVCountsToUsed(terms->vars); */
+/*    handle = TFormulaVarRename(terms, form->tformula); */
+
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_var_rename); */
+/*       WFormulaPushDerivation(form, DCVarRename, NULL, NULL); */
+/*    } */
+/*    //printf(COMCHAR" Renamed\n"); */
+
+/*    handle = TFormulaShiftQuantors2(terms, form->tformula); */
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_shift_quantors); */
+/*       WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL); */
+/*    } */
+
+/*    //printf(COMCHAR" Prenexed\n"); */
+
+/*    handle = TFormulaSimplify(terms, form->tformula, 100); */
+
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_fof_simpl); */
+/*       WFormulaPushDerivation(form, DCFofSimplify, NULL, NULL); */
+/*    } */
+/*    //printf(COMCHAR" Resimplified\n"); */
+
+/*    // Here efficient miniscoping */
+/*    handle = TFormulaMiniScope2(terms, form->tformula, miniscope_limit); */
+
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_shift_quantors); */
+/*       WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL); */
+/*    } */
+
+/*    handle = TFormulaSkolemizeOutermost(terms, form->tformula); */
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_skolemize_out); */
+/*       WFormulaPushDerivation(form, DCSkolemize, NULL, NULL); */
+/*    } */
+
+
+/*    handle = TFormulaShiftQuantors(terms, form->tformula); */
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_shift_quantors); */
+/*       WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL); */
+/*    } */
+
+/*    // Skolemization might have introduced Skolem predicates, which */
+/*    // we have to unroll again  -- unrolling keeps things in NNF */
+/*    if(unroll_fool) */
+/*    { */
+/*       TFormulaUnrollFOOL(form,terms); // handles proof object internally */
+/*    } */
+/*    handle = TFormulaNNF(terms, form->tformula, 1); */
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_fof_nnf); */
+/*       WFormulaPushDerivation(form, DCFNNF, NULL, NULL); */
+/*    } */
+
+/*    handle = TFormulaDistributeDisjunctions(terms, form->tformula); */
+
+
+/*    if(handle!=form->tformula) */
+/*    { */
+/*       form->tformula = handle; */
+/*       DocFormulaModificationDefault(form, inf_fof_distrib); */
+/*       WFormulaPushDerivation(form, DCDistDisjunctions, NULL, NULL); */
+/*    } */
+/* } */
+
+
+
 /*-----------------------------------------------------------------------
 //
-// Function: WTFormulaConjunctiveNF2()
+// Function: WTFormulaConjunctiveNF3()
 //
 //   Transform a formula into Conjunctive Normal Form.
 //
@@ -1828,15 +2817,16 @@ void WTFormulaConjunctiveNF(WFormula_p form, TB_p terms)
 //
 /----------------------------------------------------------------------*/
 
-void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
-                             long miniscope_limit)
+void WTFormulaConjunctiveNF3(WFormula_p form, TB_p terms,
+                             long miniscope_limit, bool unroll_fool)
 {
    TFormula_p handle;
-   FunCode   max_var;
 
-   // printf("# Start: "); WFormulaPrint(GlobalOut, form, true); printf("\n");
+   /* printf("Start: "); */
+   /* WFormulaPrint(GlobalOut, form, true); */
+   /* printf("\n"); */
 
-   handle = TFormulaSimplify(terms, form->tformula, false);
+   handle = TFormulaSimplify(terms, form->tformula, 1000);
 
    if(handle!=form->tformula)
    {
@@ -1844,7 +2834,6 @@ void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
       DocFormulaModificationDefault(form, inf_fof_simpl);
       WFormulaPushDerivation(form, DCFofSimplify, NULL, NULL);
    }
-   // printf("# Simplified\n");
 
    handle = TFormulaNNF(terms, form->tformula, 1);
    if(handle!=form->tformula)
@@ -1853,9 +2842,18 @@ void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
       DocFormulaModificationDefault(form, inf_fof_nnf);
       WFormulaPushDerivation(form, DCFNNF, NULL, NULL);
    }
-   //printf("# NNFed\n");
 
-   max_var = TFormulaFindMaxVarCode(form->tformula);
+   handle = TFormulaMiniScope3(terms, form->tformula, miniscope_limit);
+   //handle = TFormulaMiniScope(terms, form->tformula);
+   //printf("Miniscoping done\n");
+
+   if(handle!=form->tformula)
+   {
+      form->tformula = handle;
+      DocFormulaModificationDefault(form, inf_shift_quantors);
+      WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL);
+   }
+   TFormulaFindMaxVarCode(form->tformula);
    VarBankSetVCountsToUsed(terms->vars);
    handle = TFormulaVarRename(terms, form->tformula);
 
@@ -1865,39 +2863,6 @@ void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
       DocFormulaModificationDefault(form, inf_var_rename);
       WFormulaPushDerivation(form, DCVarRename, NULL, NULL);
    }
-   //printf("# Renamed\n");
-
-   handle = TFormulaShiftQuantors2(terms, form->tformula);
-   if(handle!=form->tformula)
-   {
-      form->tformula = handle;
-      DocFormulaModificationDefault(form, inf_shift_quantors);
-      WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL);
-   }
-
-   //printf("# Prenexed\n");
-
-   handle = TFormulaSimplify(terms, form->tformula, false);
-
-   if(handle!=form->tformula)
-   {
-      form->tformula = handle;
-      DocFormulaModificationDefault(form, inf_fof_simpl);
-      WFormulaPushDerivation(form, DCFofSimplify, NULL, NULL);
-   }
-   //printf("# Resimplified\n");
-
-   // Here efficient miniscoping
-   handle = TFormulaMiniScope2(terms, form->tformula, miniscope_limit);
-
-   if(handle!=form->tformula)
-   {
-      form->tformula = handle;
-      DocFormulaModificationDefault(form, inf_shift_quantors);
-      WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL);
-   }
-
-   VarBankVarsSetProp(terms->vars, TPIsFreeVar);
    handle = TFormulaSkolemizeOutermost(terms, form->tformula);
    if(handle!=form->tformula)
    {
@@ -1912,8 +2877,27 @@ void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
       DocFormulaModificationDefault(form, inf_shift_quantors);
       WFormulaPushDerivation(form, DCShiftQuantors, NULL, NULL);
    }
+   //printf("SNF\n");
 
+   if(unroll_fool)
+   {
+      TFormulaUnrollFOOL(form,terms); // handles proof object internally
+   }
+   /* printf("Fool unrolled: \n"); */
+   /* WFormulaPrint(GlobalOut, form, true); */
+   /* printf("\n"); */
+   handle = TFormulaNNF(terms, form->tformula, 1);
+   if(handle!=form->tformula)
+   {
+      form->tformula = handle;
+      DocFormulaModificationDefault(form, inf_fof_nnf);
+      WFormulaPushDerivation(form, DCFNNF, NULL, NULL);
+   }
+   /* printf("NNF: \n"); */
+   /* WFormulaPrint(GlobalOut, form, true); */
+   /* printf("\n"); */
    handle = TFormulaDistributeDisjunctions(terms, form->tformula);
+   //printf("Disjunctions distributed\n");
 
    if(handle!=form->tformula)
    {
@@ -1922,6 +2906,8 @@ void WTFormulaConjunctiveNF2(WFormula_p form, TB_p terms,
       WFormulaPushDerivation(form, DCDistDisjunctions, NULL, NULL);
    }
 }
+
+
 
 
 

@@ -90,8 +90,8 @@ void varsetinstapply(VarSetInst_p varinst)
                          varinst->cells[i].position);
       /* printf("varsetinstapply: i=%ld, position = %ld\n",i,
          varinst->cells[i].position); */
-      assert(!TermIsVar(t));
-      assert(TermIsVar(varinst->cells[i].variable));
+      assert(!TermIsFreeVar(t));
+      assert(TermIsFreeVar(varinst->cells[i].variable));
       varinst->cells[i].variable->binding = t;
    }
 }
@@ -282,11 +282,10 @@ bool EqnEqlitRecode(Eqn_p lit)
 {
    if(EqnIsEquLit(lit))
    {
-      Term_p t = TermDefaultCellAlloc();
+      Term_p t = TermDefaultCellArityAlloc(2);
 
-      t->sort = STBool;
+      t->type = lit->bank->sig->type_bank->bool_type;
       t->f_code = SigGetEqnCode(lit->bank->sig, true);
-      t->args = TermArgArrayAlloc(2);
       t->arity = 2;
       t->args[0] = lit->lterm;
       t->args[1] = lit->rterm;
@@ -469,7 +468,7 @@ VarSetInst_p VarSetConstrInstAlloc(LitOccTable_p p_table,
 
          var = PTreeExtractRootKey(&tree);
          assert(var);
-         assert(TermIsVar(var));
+         assert(TermIsFreeVar(var));
          tmp = PTreeCopy(ground_terms);
          PDArrayAssignP(var_constr, -var->f_code, tmp);
 
@@ -937,11 +936,12 @@ bool ClauseCreateGroundInstances(TB_p bank, Clause_p clause,
 
    if(OutputLevel == 1)
    {
-      fputc('#', GlobalOut);fflush(GlobalOut);
+      fprintf(GlobalOut, COMCHAR);
+      fflush(GlobalOut);
    }
    else if(OutputLevel >=2)
    {
-      fputs("# ", GlobalOut);
+      fputs(COMCHARRAW" ", GlobalOut);
       ClausePrint(GlobalOut, clause, true);
       fputc('\n', GlobalOut);
    }
@@ -1026,7 +1026,7 @@ bool ClauseSetCreateGroundInstances(TB_p bank, ClauseSet_p set,
          est_inst = est_inst*tmp;
          if(est_inst > give_up)
          {
-            fprintf(GlobalOut, "\n# Failure: User resource limit"
+            fprintf(GlobalOut, "\n"COMCHAR" Failure: User resource limit"
                     " exceeded (estimated number of instances)!\n");
             exit(NO_ERROR);
          }
@@ -1124,7 +1124,7 @@ bool ClauseSetCreateConstrGroundInstances(TB_p bank, ClauseSet_p set,
          clause_estimate = varinstestimate(inst);
          if((GroundSetMembers(groundset)+clause_estimate) > give_up)
          {
-            fprintf(GlobalOut, "\n# Failure: User resource limit"
+            fprintf(GlobalOut, "\n"COMCHAR" Failure: User resource limit"
                     " exceeded (estimated number of instances)!\n");
             exit(NO_ERROR);
          }

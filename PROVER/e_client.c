@@ -112,10 +112,12 @@ OptCell opts[] =
     NoArg, NULL,
     NULL}
 };
-IOFormat          parse_format = TSTPFormat;
-char              *outname    = NULL;
-char              *server     = "localhost";
-int               port        = 3666;
+IOFormat parse_format = TSTPFormat;
+char     *outname    = NULL;
+char     *server     = "localhost";
+int      port        = 3666;
+bool     app_encode = false;
+
 
 
 /*---------------------------------------------------------------------*/
@@ -152,7 +154,7 @@ void tcp_msg_wait(int sock, char* reply)
       msg = TCPStringRecvX(sock);
       if(msg)
       {
-         fprintf(GlobalOut, "# Server: %s\n", msg);
+         fprintf(GlobalOut, COMCHAR" Server: %s\n", msg);
          if(strcmp(msg, reply)==0)
          {
             FREE(msg);
@@ -346,5 +348,3 @@ STS_SNAIL
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

@@ -34,7 +34,7 @@ Author: Stephan Schulz
 
 #define CLB_DSTRINGS
 
-#include "clb_memory.h"
+#include <clb_memory.h>
 
 /*---------------------------------------------------------------------*/
 /*                    Data type declarations                           */
@@ -62,7 +62,7 @@ extern char NullStr[];
 DStr_p DStrAlloc(void);
 void   DStrFree(DStr_p junk);
 
-char*   DStrAppendStr(DStr_p strdes, char* newpart);
+char*   DStrAppendStr(DStr_p strdes, const char* newpart);
 char*   DStrAppendChar(DStr_p strdes, char newch);
 char*   DStrAppendBuffer(DStr_p strdes, char* buf, int len);
 char*   DStrAppendInt(DStr_p strdes, long newpart);
@@ -80,6 +80,7 @@ char*   DStrSet(DStr_p strdes, char* string);
 long    DStrLen(DStr_p strdes);
 void    DStrReset(DStr_p strdes);
 void    DStrMinimize(DStr_p strdes);
+char*   DStrFGetS(DStr_p strdes, FILE* fp);
 
 #define DStrGetRef(strdes)     (((strdes)?((strdes)->refs++):0),strdes)
 #define DStrReleaseRef(strdes) if(strdes){DStrFree(strdes);}

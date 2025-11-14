@@ -12,7 +12,7 @@
   Copyright 1998, 1999 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
-  See the file COPYING in the main E directory for details..
+  See the file COPYING in the main E directory for details.
   Run "eprover -h" for contact information.
 
   Created: Sat Jul  5 02:20:53 MET DST 1997 - New
@@ -47,14 +47,18 @@ typedef int ErrorCodes;
 #define SATISFIABLE           1
 #define OUT_OF_MEMORY         2
 #define SYNTAX_ERROR          3
-#define USAGE_ERROR           4
-#define FILE_ERROR            5
-#define SYS_ERROR             6
-#define CPU_LIMIT_ERROR       7
-#define RESOURCE_OUT          8
-#define INCOMPLETE_PROOFSTATE 9
-#define OTHER_ERROR           10
-#define INPUT_SEMANTIC_ERROR  11
+#define TYPE_ERROR            4
+#define USAGE_ERROR           5
+#define FILE_ERROR            6
+#define SYS_ERROR             7
+#define CPU_LIMIT_ERROR       8
+#define RESOURCE_OUT          9
+#define INCOMPLETE_PROOFSTATE 10
+#define OTHER_ERROR           11
+#define INPUT_SEMANTIC_ERROR  12
+#define INTERFACE_ERROR       13
+#define PARENT_REQUEST        14
+
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */
@@ -63,21 +67,25 @@ typedef int ErrorCodes;
 #define MAX_ERRMSG_ADD   512
 #define MAX_ERRMSG_LEN   MAX_ERRMSG_ADD+MAXPATHLEN
 
+#ifdef ENABLE_LFHO
+#define LFHO_ASSERT(check) assert(check)
+#else
+#define LFHO_ASSERT(check) assert(true)
+#endif
+
 extern char  ErrStr[];
 extern int   TmpErrno;
 extern char* ProgName;
 
-long          GetSystemPageSize(void);
-long long     GetSystemPhysMemory(void);
-
 void          InitError(char* progname);
-void Error(char* message, ErrorCodes ret, ...);
-void SysError(char* message, ErrorCodes ret, ...);
+void          Error(char* message, ErrorCodes ret, ...);
+void          SysError(char* message, ErrorCodes ret, ...);
 void          Warning(char* message, ...);
 void          SysWarning(char* message, ...);
+void          ELog(char* message, ...);
 double        GetTotalCPUTime(void);
+double        GetTotalCPUTimeIncludingChildren(void);
 void          PrintRusage(FILE* out);
-void          StrideMemory(char* mem, long size);
 
 bool          TestLetterString(char* to_check, char* options);
 void          CheckOptionLetterString(char* to_check, char* options,

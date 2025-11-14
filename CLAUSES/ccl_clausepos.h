@@ -41,17 +41,19 @@ typedef struct clauseposcell
    Eqn_p     literal;
    EqnSide   side;
    TermPos_p pos;
+   void*     data;
 }ClausePosCell, *ClausePos_p;
-
-
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */
 /*---------------------------------------------------------------------*/
 
+typedef void (*Deleter)(void*);
+
 
 #define ClausePosCellAlloc() (ClausePosCell*)SizeMalloc(sizeof(ClausePosCell))
 #define ClausePosCellFree(junk)         SizeFree(junk, sizeof(ClausePosCell))
+static inline void    ClausePosCellFreeWDeleter(ClausePos_p junk, Deleter del);
 
 #ifdef CONSTANT_MEM_ESTIMATE
 #define CLAUSEPOSCELL_MEM 20
@@ -59,12 +61,13 @@ typedef struct clauseposcell
 #define CLAUSEPOSCELL_MEM MEMSIZE(ClausePosCell)
 #endif
 
-static __inline__ ClausePos_p ClausePosAlloc(void);
-static __inline__ void        ClausePosFree(ClausePos_p junk);
+static inline ClausePos_p ClausePosAlloc(void);
+static inline void        ClausePosFreeWDeleter(ClausePos_p junk, Deleter deleter);
+#define ClausePosFree(junk) ClausePosFreeWDeleter(junk, NULL)
 
-static __inline__ Term_p   ClausePosGetSide(ClausePos_p pos);
-static __inline__ Term_p   ClausePosGetOtherSide(ClausePos_p pos);
-static __inline__ Term_p   ClausePosGetSubterm(ClausePos_p pos);
+static inline Term_p   ClausePosGetSide(ClausePos_p pos);
+static inline Term_p   ClausePosGetOtherSide(ClausePos_p pos);
+static inline Term_p   ClausePosGetSubterm(ClausePos_p pos);
 #define ClausePosIsTop(position) ((PStackEmpty((position)->pos)))
 
 
@@ -97,7 +100,7 @@ bool     TermComputeRWSequence(PStack_p stack, Term_p from, Term_p to,
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ ClausePos_p ClausePosAlloc(void)
+static inline ClausePos_p ClausePosAlloc(void)
 {
    ClausePos_p handle = ClausePosCellAlloc();
 
@@ -111,6 +114,29 @@ static __inline__ ClausePos_p ClausePosAlloc(void)
 
 /*-----------------------------------------------------------------------
 //
+// Function:  ClausePosCellFreeWDeleter()
+//
+//   Free a clause pos cell and use deleter on junk->data
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+static inline void ClausePosCellFreeWDeleter(ClausePos_p junk, Deleter deleter)
+{
+   assert(junk);
+
+   if(deleter)
+   {
+      deleter(junk);
+   }
+   ClausePosCellFree(junk);
+}
+
+/*-----------------------------------------------------------------------
+//
 // Function:  ClausePosFree()
 //
 //   Free a clausepos.
@@ -121,12 +147,16 @@ static __inline__ ClausePos_p ClausePosAlloc(void)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void ClausePosFree(ClausePos_p junk)
+static inline void ClausePosFreeWDeleter(ClausePos_p junk, Deleter deleter)
 {
    assert(junk);
 
    TermPosFree(junk->pos);
    ClausePosCellFree(junk);
+   if(deleter)
+   {
+      deleter(junk->data);
+   }
 }
 
 
@@ -143,7 +173,7 @@ static __inline__ void ClausePosFree(ClausePos_p junk)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ Term_p ClausePosGetSide(ClausePos_p pos)
+static inline Term_p ClausePosGetSide(ClausePos_p pos)
 {
    if(pos->side == LeftSide)
    {
@@ -166,7 +196,7 @@ static __inline__ Term_p ClausePosGetSide(ClausePos_p pos)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ Term_p ClausePosGetOtherSide(ClausePos_p pos)
+static inline Term_p ClausePosGetOtherSide(ClausePos_p pos)
 {
    if(pos->side == LeftSide)
    {
@@ -190,7 +220,7 @@ static __inline__ Term_p ClausePosGetOtherSide(ClausePos_p pos)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ Term_p ClausePosGetSubterm(ClausePos_p pos)
+static inline Term_p ClausePosGetSubterm(ClausePos_p pos)
 {
    return TermPosGetSubterm(ClausePosGetSide(pos), pos->pos);
 }

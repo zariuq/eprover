@@ -100,7 +100,7 @@ static double get_default_eval(AnnoSet_p annoset,double evalweights[])
    DDArrayAssign(old, 2, DDArrayElement(old, 2)+1);
 
    result = AnnotationEval(anno,evalweights);
-   /* printf("# ");AnnotationPrint(stdout, anno);
+   /* printf(COMCHAR" ");AnnotationPrint(stdout, anno);
       printf(" -> %f\n",result); */
    AnnotationFree(anno);
    return result;
@@ -290,14 +290,14 @@ double ExampleSetFromKB(AnnoSet_p annoset, FlatAnnoSet_p flatset, bool
    proofexamples = ExampleSetAlloc();
 
    in = CreateScanner(StreamTypeFile,
-            KBFileName(filename, kb, "signature"),
-            true, NULL);
+                      KBFileName(filename, kb, "signature"),
+                      true, NULL, true);
    SigParse(in, sig, true);
    DestroyScanner(in);
 
    in = CreateScanner(StreamTypeFile,
-            KBFileName(filename, kb, "problems"),
-            true, NULL);
+                      KBFileName(filename, kb, "problems"),
+                      true, NULL, true);
    ExampleSetParse(in, proofexamples);
    DestroyScanner(in);
    DStrFree(filename);
@@ -341,8 +341,8 @@ TSMAdmin_p TSMFromKB(bool flat_patterns, double evalweights[], char*
    double         eval_default;
 
    in = CreateScanner(StreamTypeFile,
-            KBFileName(filename, kb, "clausepatterns"),
-            true, NULL);
+                      KBFileName(filename, kb, "clausepatterns"),
+                      true, NULL, true);
    annoset = AnnoSetParse(in, bank, KB_ANNOTATION_NO);
    DestroyScanner(in);
    DStrFree(filename);
@@ -372,5 +372,3 @@ TSMAdmin_p TSMFromKB(bool flat_patterns, double evalweights[], char*
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

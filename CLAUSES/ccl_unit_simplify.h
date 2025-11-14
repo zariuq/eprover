@@ -28,6 +28,7 @@ Changes
 #define CCL_UNIT_SIMPLIFY
 
 #include <ccl_clausefunc.h>
+#include <ccl_clausepos.h>
 
 
 /*---------------------------------------------------------------------*/
@@ -42,6 +43,7 @@ typedef enum
    FullUnitSimplify      /* Go down (with positive units only) */
 }UnitSimplifyType;
 
+#define SimplifyFailed(res) ((res) == NULL)
 
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */

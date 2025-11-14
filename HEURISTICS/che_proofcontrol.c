@@ -85,25 +85,8 @@ char* DefaultHeuristics=
 "UseTSM2 = \n"
 "(20*TSMRDefault,"
 " 5*OrientLMaxWeight(PreferWatchlist,2,1,2,1,1),"
-" 1*FIFOWeight(PreferWatchlist))\n"
-
-
-"/* Here start the auto-mode-heuristics*/            \n"
-#include "che_X_____auto.c"
-#include "che_X_____auto_casc.c"
-#include "che_X_____auto_dev.c"
-#include "che_X_auto_sched0.c"
-#include "che_X_auto_sched1.c"
-#include "che_X_auto_sched2.c"
-#include "che_X_auto_sched3.c"
-#include "che_X_auto_sched4.c"
-#include "che_X_auto_sched5.c"
-#include "che_X_auto_sched6.c"
-#include "che_X_auto_sched7.c"
-
+" 1*FIFOWeight(PreferWatchlist))."
 ;
-
-
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
@@ -140,8 +123,8 @@ static bool select_inherited_literal(Clause_p clause)
    {
       if(EqnIsNegative(handle)&&EqnQueryProp(handle,EPIsPMIntoLit))
       {
-    found = true;
-    break;
+         found = true;
+         break;
       }
    }
    if(!found)
@@ -152,11 +135,34 @@ static bool select_inherited_literal(Clause_p clause)
    {
       if(EqnQueryProp(handle,EPIsPMIntoLit))
       {
-    EqnSetProp(handle, EPIsSelected);
+         EqnSetProp(handle, EPIsSelected);
       }
    }
    return true;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: sat_solver_init()
+//
+//   Create and initialize the SAT solver in the ProofControl object.
+//
+// Global Variables: -
+//
+// Side Effects    : Via PicoSAT interface
+//
+/----------------------------------------------------------------------*/
+
+void sat_solver_init(ProofControl_p ctrl)
+{
+   ctrl->solver = picosat_init();
+#ifndef NDEBUG
+   int status =
+#endif
+   picosat_enable_trace_generation(ctrl->solver);
+   assert(status);
+}
+
 
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
@@ -184,6 +190,8 @@ ProofControl_p ProofControlAlloc(void)
    handle->ac_handling_active            = false;
    HeuristicParmsInitialize(&handle->heuristic_parms);
 
+   sat_solver_init(handle);
+
    return handle;
 }
 
@@ -210,8 +218,33 @@ void ProofControlFree(ProofControl_p junk)
    WFCBAdminFree(junk->wfcbs);
    HCBAdminFree(junk->hcbs);
    /* hcb is always freed in junk->hcbs */
+
+   if(junk->solver)
+   {
+      picosat_reset(junk->solver);
+   }
    ProofControlCellFree(junk);
 }
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: ProofContrlResetSATSolver()
+//
+//   Resets SAT solver state to make it ready for the next attempt.
+//
+// Global Variables: -
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void ProofControlResetSATSolver(ProofControl_p ctrl)
+{
+   picosat_reset(ctrl->solver);
+   sat_solver_init(ctrl);
+}
+
 
 
 /*-----------------------------------------------------------------------
@@ -269,10 +302,3 @@ void DoLiteralSelection(ProofControl_p control, Clause_p clause)
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-
-
-

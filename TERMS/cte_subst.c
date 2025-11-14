@@ -23,6 +23,7 @@
 
 #include "cte_subst.h"
 #include "clb_plocalstacks.h"
+#include "cte_lambda.h"
 
 
 
@@ -71,6 +72,8 @@ bool SubstBacktrackSingle(Subst_p subst)
       return false;
    }
    handle = PStackPopP(subst);
+
+   assert(TermIsFreeVar(handle));
    handle->binding = NULL;
 
    return true;
@@ -148,20 +151,24 @@ int SubstBacktrack(Subst_p subst)
 //
 /----------------------------------------------------------------------*/
 
-PStackPointer SubstNormTerm(Term_p term, Subst_p subst, VarBank_p vars)
+PStackPointer SubstNormTerm(Term_p term, Subst_p subst, VarBank_p vars, Sig_p sig)
 {
    PStackPointer ret = PStackGetSP(subst);
    PLocalStackInit(stack);
    PLocalStackPush(stack, term);
+   // assert(TermGetBank(term));
+
+   Term_p (*deref)(Term_p) =
+      problemType == PROBLEM_HO ? WHNF_deref : TermDerefAlways;
 
    while(!PLocalStackEmpty(stack))
    {
-      term = TermDerefAlways(PLocalStackPop(stack));
-      if(TermIsVar(term))
+      term = deref(PLocalStackPop(stack));
+      if(TermIsFreeVar(term))
       {
          if(!TermCellQueryProp(term, TPSpecialFlag))
          {
-            Term_p newvar = VarBankGetFreshVar(vars, term->sort);
+            Term_p newvar = VarBankGetFreshVar(vars, term->type);
             TermCellSetProp(newvar, TPSpecialFlag);
             SubstAddBinding(subst, term, newvar);
          }
@@ -190,10 +197,10 @@ PStackPointer SubstNormTerm(Term_p term, Subst_p subst, VarBank_p vars)
 //
 /----------------------------------------------------------------------*/
 
-bool SubstBindingPrint(FILE* out, Term_p var, Sig_p sig, DerefType
-                       deref)
+bool SubstBindingPrint(FILE* out, Term_p var, Sig_p sig, DerefType deref)
 {
    TermPrint(out, var, sig, DEREF_NEVER);
+   // DBG_PRINT(out, " : ", TypePrintTSTP(out, sig->type_bank, var->type), " ");
    fprintf(out, "<-");
    if(var->binding)
    {
@@ -276,12 +283,12 @@ bool SubstIsRenaming(Subst_p subst)
    for(i=0; i< size; i++)
    {
       var = PStackElementP(subst,i);
-      assert(TermIsVar(var));
+      assert(TermIsFreeVar(var));
       assert(var->binding);
       deref=DEREF_ONCE;
       inst = TermDeref(var, &deref);
 
-      if(!TermIsVar(inst))
+      if(!TermIsFreeVar(inst))
       {
          return false;
       }
@@ -352,7 +359,7 @@ void SubstSkolemizeTerm(Term_p term, Subst_p subst, Sig_p sig)
 
    assert(term && subst && sig);
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       if(!(term->binding))
       {
@@ -376,7 +383,8 @@ void SubstSkolemizeTerm(Term_p term, Subst_p subst, Sig_p sig)
 // Function: SubstCompleteInstance()
 //
 //   Add bindings for all free variables in term subst, binding them
-//   to default_term.
+//   to default_term. Note that this function is likely obsolete for
+//   most cases with the introduction of many-sorted logic.
 //
 // Global Variables: -
 //
@@ -389,7 +397,7 @@ void SubstCompleteInstance(Subst_p subst, Term_p term,
 {
    int i;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       if(!(term->binding))
       {
@@ -405,7 +413,70 @@ void SubstCompleteInstance(Subst_p subst, Term_p term,
    }
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: SubstBindAppVar()
+//
+//   Bind variable var to prefix of term to_bind with up_to arguments
+//   eaten. Prefix will potentially be created (if it is a proper
+//   non-variable prefix).
+//
+//    IMPORTANT: If prefix is created it will be shared.
+//
+// Global Variables: -
+//
+// Side Effects    : Changes subst.
+//
+/----------------------------------------------------------------------*/
 
+PStackPointer SubstBindAppVar(Subst_p subst, Term_p var, Term_p to_bind, int up_to, TB_p bank)
+{
+   PStackPointer ret = PStackGetSP(subst);
+   assert(var);
+   assert(to_bind);
+   assert(TermIsFreeVar(var));
+   assert(!(var->binding));
+   assert(problemType == PROBLEM_HO || !TermCellQueryProp(to_bind, TPPredPos));
+   assert(var->type);
+   assert(to_bind->type);
+
+   Term_p to_bind_pref = TermCreatePrefix(to_bind, up_to);
+   to_bind_pref->type = var->type;
+
+   // if term is not shared it is prefix
+   var->binding = TermIsShared(to_bind_pref) ?
+                     to_bind_pref : TBTermTopInsert(bank, to_bind_pref);
+   PStackPushP(subst, var);
+
+   return ret;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SubstHasHOBinding()
+//
+//   Does the substitution have any bound variable that is of
+//   functional type
+//
+// Global Variables: -
+//
+// Side Effects    : Changes subst.
+//
+/----------------------------------------------------------------------*/
+
+bool SubstHasHOBinding(Subst_p subst)
+{
+   bool ans = false;
+   if(problemType == PROBLEM_HO)
+   {
+      for(PStackPointer i = 0; !ans && i<PStackGetSP(subst); i++)
+      {
+         Term_p var = PStackElementP(subst, i);
+         ans = TypeIsArrow(var->type);
+      }
+   }
+   return ans;
+}
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */

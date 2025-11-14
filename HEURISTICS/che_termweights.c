@@ -1,22 +1,20 @@
 /*-----------------------------------------------------------------------
 
-File  : che_termweights.c
+  File  : che_termweights.c
 
-Author: Jan Jakubuv
+  Author: Stephan Schulz, yan
 
-Contents
+  Contents
  
   Common functions for term-based clause evaluation heuristics.
 
-  Copyright 2016 by the author.
-  This code is released under the GNU General Public Licence.
-  See the file COPYING in the main directory for details.
+  Copyright 1998-2018 by the author.
+  This code is released under the GNU General Public Licence and
+  the GNU Lesser General Public License.
+  See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Fri Mar 11 11:55:38 CET 2016
-    New
+  Created: Wed Nov  7 21:37:27 CET 2018
 
 -----------------------------------------------------------------------*/
 
@@ -52,7 +50,7 @@ static PStack_p get_subterm_generalizing_vars(
    }
 
    gen_vars = entry->val1.p_val;
-   fresh_var = VarBankVarAssertAlloc(vars, *fresh_var_code, term->sort);
+   fresh_var = VarBankVarAssertAlloc(vars, *fresh_var_code, vars->sort_table->i_type);
    (*fresh_var_code) -= 2;
    PStackPushP(gen_vars, fresh_var);
 
@@ -82,15 +80,19 @@ static PStack_p compute_subterms_generalizations(
       term,vars,term_vars,fresh_var_code);
    PStackPushStack(gens, gen_vars);
 
-   if (TermIsVar(term)) {
+   if (TermIsAnyVar(term)) 
+   {
       return gens;
    }
  
-   if (TermIsConst(term)) {
+   if (TermIsConst(term)) 
+   {
       copy = TermTopAlloc(term->f_code,0);
+      TermSetBank(copy, TermGetBank(term));
       PStackPushP(gens,copy);
       PStackPushP(all,copy);
       copy->properties = term->properties;
+      copy->type = term->type;
       return gens;
    }
 
@@ -112,16 +114,19 @@ static PStack_p compute_subterms_generalizations(
    int iter_counter = 0;
    for (is_max=TupleInit(cur); is_max; is_max=TupleNext(cur,max)) 
    {
-      if (iter_counter > TERM_MAX_GENS) {
+      if (iter_counter > TERM_MAX_GENS) 
+      {
          break;
       }
       copy = TermTopAlloc(term->f_code,term->arity);
+      TermSetBank(copy, TermGetBank(term));
       for (i=0; i<term->arity; i++)
       {
          sgen = PDArrayElementP(sgens,i);
          copy->args[i] = PStackElementP(sgen,cur->array[i]);
       }
       copy->properties = term->properties;
+      copy->type = term->type;
       PStackPushP(gens,copy);
       PStackPushP(all,copy);
       iter_counter++;
@@ -142,6 +147,19 @@ static PStack_p compute_subterms_generalizations(
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
+
+/*-----------------------------------------------------------------------
+//
+// Function: ComputeSubtermsGeneralizations()
+//
+//   Compute generalizations of all subterms. The number of gens per 
+//   term is limited by TERM_MAX_GENS.  
+//
+// Global Variables: -
+//
+// Side Effects    : allocates stack of terms
+//
+/----------------------------------------------------------------------*/
 
 PStack_p ComputeSubtermsGeneralizations(Term_p term, VarBank_p vars)
 {
@@ -172,6 +190,19 @@ PStack_p ComputeSubtermsGeneralizations(Term_p term, VarBank_p vars)
    return all;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ComputeTopGeneralizations()
+//
+//   Compute top-level generalization "f(X1,..,Xn)" for each n-ary f 
+//   from the term.
+//
+// Global Variables: -
+//
+// Side Effects    : allocates stack of terms
+//
+/----------------------------------------------------------------------*/
+
 PStack_p ComputeTopGeneralizations(Term_p term, VarBank_p vars, Sig_p sig)
 {
    int i;
@@ -191,7 +222,7 @@ PStack_p ComputeTopGeneralizations(Term_p term, VarBank_p vars, Sig_p sig)
    while (!PStackEmpty(stack))
    {
       subterm = PStackPopP(stack);
-      if (TermIsVar(subterm) || TermIsConst(subterm))
+      if (TermIsFreeVar(subterm) || TermIsConst(subterm))
       {
          continue;
       }
@@ -214,22 +245,38 @@ PStack_p ComputeTopGeneralizations(Term_p term, VarBank_p vars, Sig_p sig)
       }
       
       topgen = TermTopAlloc(code, sig->f_info[code].arity);
+      TermSetBank(topgen, TermGetBank(term));
       for (i=0; i<sig->f_info[code].arity; i++)
       {
-         //topgen->args[i] = VarBankVarAssertAlloc(vars, -2*(i+1), term->args[i]->sort);
-         topgen->args[i] = VarBankVarAssertAlloc(vars, -2*(i+1), STIndividuals);
+         topgen->args[i] = VarBankVarAssertAlloc(vars, -2*(i+1), vars->sort_table->i_type); 
       }
-      if (SigIsPredicate(sig,code)) {
-         TermCellSetProp(topgen,TPPredPos);
+      if (SigIsPredicate(sig,code)) 
+      {
+         TermCellSetProp(topgen, TPPredPos);
+         topgen->type = vars->sort_table->bool_type;
       }
-
-      topgen->sort = term->sort;
+      else
+      {
+         topgen->type = vars->sort_table->i_type;
+      }
       PStackPushP(topgens, topgen);
    }
 
    FixedDArrayFree(occurs);
    return topgens;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: FreeGeneralizations()
+//
+//   Free the stack of terms and their top symbols.
+//
+// Global Variables: -
+//
+// Side Effects    : free memory
+//
+/----------------------------------------------------------------------*/
 
 void FreeGeneralizations(PStack_p gens)
 {
@@ -243,6 +290,19 @@ void FreeGeneralizations(PStack_p gens)
    PStackFree(gens);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TupleInit()
+//
+//   Used to traverse n-tupples from (0,0,...,0) to (n0,n1,...,nm) 
+//   lexicographically.  This sets the tupple to zeros.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 int TupleInit(FixedDArray_p cur)
 {
    int i;
@@ -254,6 +314,20 @@ int TupleInit(FixedDArray_p cur)
 
    return (cur->size > 0); // should be always true
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: TupleNext()
+//
+//   Used to traverse n-tupples from (0,0,...,0) to (n0,n1,...,nm) 
+//   lexicographically.  This makes `cur` the next tupple.  Maximal
+//   values for each item (that is, those n's) is given in `max`.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
 int TupleNext(FixedDArray_p cur, FixedDArray_p max)
 {
@@ -280,6 +354,18 @@ int TupleNext(FixedDArray_p cur, FixedDArray_p max)
    return 1;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TuplePrint()
+//
+//   Print a tuple.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 void TuplePrint(FixedDArray_p t)
 {
    int i;
@@ -289,6 +375,103 @@ void TuplePrint(FixedDArray_p t)
       fprintf(GlobalOut, "%ld,", t->array[i]);
    }
    fprintf(GlobalOut, ")\n");
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TBIncSubtermsFreqs()
+//
+//   Increase the frequency of all subterms of `term` in `freqs` where
+//   `freqs` is a map from Term_p.entry_no to the frequency.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void TBIncSubtermsFreqs(Term_p term, NumTree_p* freqs)
+{
+   int i;
+   PStack_p stack;
+   Term_p subterm;
+   NumTree_p cell;
+
+   stack = PStackAlloc();
+
+   PStackPushP(stack, term);
+   while (!PStackEmpty(stack))
+   {
+      subterm = PStackPopP(stack);
+      if (TermIsFreeVar(subterm))
+      {
+         continue;
+      }
+         
+      //subterm->freq++;
+      cell = NumTreeFind(freqs, subterm->entry_no);
+      if (cell)
+      {
+         cell->val1.i_val++;
+      }
+      else 
+      {
+         IntOrP val1;
+         val1.i_val = 1;
+         NumTreeStore(freqs, subterm->entry_no, val1, val1);
+      }
+      
+      for(i=0; i<subterm->arity; i++)
+      {
+         PStackPushP(stack, subterm->args[i]);
+      }
+   }
+
+   PStackFree(stack);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TBCountTermFreqs()
+//
+//   Iterates over a term bank and set the number of occurences 
+//   (frequencies) for each term. Only top positions are processed
+//   but other terms are also visited as all subterms are considered.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+NumTree_p TBCountTermFreqs(TB_p bank)
+{
+   PStack_p stack = PStackAlloc();
+   Term_p term;
+   int i;
+   NumTree_p freqs = NULL;
+
+   for(i=0; i<TERM_STORE_HASH_SIZE; i++)
+   {      
+      PStackPushP(stack, bank->term_store.store[i]);
+      while(!PStackEmpty(stack))
+      {
+         term = PStackPopP(stack);
+         if ((!term) || (!TermCellQueryProp(term,TPTopPos)))
+         {
+            continue;
+         }
+         TBIncSubtermsFreqs(term, &freqs);
+         if(term)
+         {
+            PStackPushP(stack, term->lson);
+            PStackPushP(stack, term->rson);
+         }
+      }
+   }
+   PStackFree(stack);
+
+   return freqs;
 }
 
 /*---------------------------------------------------------------------*/

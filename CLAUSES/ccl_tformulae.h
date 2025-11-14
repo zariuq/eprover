@@ -27,6 +27,7 @@
 
 #include <ccl_clauses.h>
 #include <cte_typecheck.h>
+#include <ccl_pdtrees.h>
 
 /*---------------------------------------------------------------------*/
 /*                    Data type declarations                           */
@@ -51,11 +52,20 @@ typedef Term_p TFormula_p;
 
 #define   TFormulaIsBinary(form)     ((form)->arity==2)
 #define   TFormulaIsUnary(form)      ((form)->arity==1)
+// non lambda version
+#define   TFormulaIsQuantifiedNL(sig,form)                                \
+   (!TermIsDBVar(form) && ((form)->f_code == sig->qex_code || (form)->f_code == sig->qall_code))
 #define   TFormulaIsQuantified(sig,form)                                \
-   ((form)->f_code == sig->qex_code || (form)->f_code == sig->qall_code )
+   (!TermIsDBVar(form) && \
+    ((form)->f_code == sig->qex_code || (form)->f_code == sig->qall_code || \
+     (form)->f_code == SIG_NAMED_LAMBDA_CODE))
 #define   TFormulaIsLiteral(sig,form)                                   \
-   ((form)->f_code == (sig)->eqn_code || (form)->f_code == (sig)->neqn_code)
+   ((((form)->f_code == (sig)->eqn_code) || ((form)->f_code == (sig)->neqn_code)) && \
+   ((form)->arity == 2))
 
+#define TFormulaIsComplexBool(sig, form) (!TermIsAnyVar(form) &&        \
+                                          SigIsLogicalSymbol(sig, (form)->f_code) && \
+                                          TypeIsBool(form))
 
 bool TFormulaIsPropConst(Sig_p sig, TFormula_p form, bool positive);
 
@@ -68,16 +78,20 @@ TFormula_p TFormulaLitAlloc(Eqn_p literal);
 TFormula_p TFormulaPropConstantAlloc(TB_p bank, bool positive);
 TFormula_p TFormulaQuantorAlloc(TB_p bank, FunCode quantor, Term_p var, TFormula_p arg);
 void       TFormulaTPTPPrint(FILE* out, TB_p bank, TFormula_p form, bool fullterms, bool pcl);
+//void       TFormulaFOOLPrint(FILE* out, Sig_p sig, TFormula_p form);
 TFormula_p TFormulaTPTPParse(Scanner_p in, TB_p terms);
 TFormula_p TFormulaTSTPParse(Scanner_p in, TB_p terms);
 TFormula_p TcfTSTPParse(Scanner_p in, TB_p terms);
+TFormula_p TSTPDistinctParse(Scanner_p in, TB_p terms);
 
 #define    TFormulaEqual(f1,f2) ((f1)==(f2))
 bool       TFormulaVarIsFree(TB_p bank, TFormula_p form, Term_p var);
 bool       TFormulaVarIsFreeCached(TB_p bank, TFormula_p form, Term_p var);
-#define    TFormulaCopy(bank, form) TBInsertNoProps(bank, form, DEREF_ALWAYS)
+#define    TFormulaCopy(bank, form) TBInsertNoPropsCached(bank, form, DEREF_ALWAYS)
 
 void       TFormulaCollectFreeVars(TB_p bank, TFormula_p form, PTree_p *vars);
+bool       TFormulaIsClosed(TB_p bank, TFormula_p form);
+TFormula_p TFormulaHasFreeVars(TB_p bank, TFormula_p form);
 
 TFormula_p TFormulaAddQuantor(TB_p bank, TFormula_p form, bool universal, Term_p var);
 TFormula_p TFormulaAddQuantors(TB_p bank, TFormula_p form, bool universal,
@@ -96,8 +110,18 @@ TFormula_p TFormulaClauseClosedEncode(TB_p bank, Clause_p clause);
 Clause_p   TFormulaCollectClause(TFormula_p form, TB_p terms,
                                  VarBank_p fresh_vars);
 
+void TFormulaAppEncode(FILE* out, TB_p bank, TFormula_p form);
+void PreloadTypes(TB_p bank, TFormula_p form);
 
+TFormula_p TFormulaStackToForm(TB_p bank, PStack_p stack, FunCode op);
+TFormula_p TFormulaExpandDistinct(TB_p bank, TFormula_p distinct);
 bool       TFormulaIsUntyped(TFormula_p form);
+
+TFormula_p TFormulaNegate(TFormula_p form, TB_p terms);
+Term_p EncodePredicateAsEqn(TB_p bank, TFormula_p f);
+TFormula_p LiftLambdas(TB_p terms, TFormula_p t, PStack_p definitions, PDTree_p liftings);
+TFormula_p LambdaToForall(TB_p terms, TFormula_p t);
+
 
 #endif
 

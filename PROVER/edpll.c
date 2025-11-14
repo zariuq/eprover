@@ -136,9 +136,10 @@ OptCell opts[] =
     NULL}
 };
 
-char   *outname = NULL;
+char     *outname = NULL;
 IOFormat parse_format = LOPFormat;
-bool   dimacs_format = false;
+bool     dimacs_format = false;
+bool     app_encode = false;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -153,7 +154,7 @@ void print_help(FILE* out);
 
 int main(int argc, char* argv[])
 {
-   SortTable_p     sort_table;
+   TypeBank_p      typebank;
    Sig_p           sig;
    Scanner_p       in;
    int             i;
@@ -177,12 +178,12 @@ int main(int argc, char* argv[])
       CLStateInsertArg(state, "-");
    }
 
-   sort_table = DefaultSortTableAlloc();
-   sig     = SigAlloc(sort_table);
-   form    = DPLLFormulaAlloc();
+   typebank = TypeBankAlloc();
+   sig      = SigAlloc(typebank);
+   form     = DPLLFormulaAlloc();
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i] , true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i] , true, NULL, true);
       ScannerSetFormat(in, parse_format);
 
       DPLLFormulaParseLOP(in, sig, form);
@@ -195,7 +196,7 @@ int main(int argc, char* argv[])
 #ifndef FAST_EXIT
    DPLLStateFree(dpllstate);
    SigFree(sig);
-   SortTableFree(sort_table);
+   TypeBankFree(typebank);
 #endif
    fflush(GlobalOut);
    OutClose(GlobalOut);
@@ -316,7 +317,7 @@ CLState_p process_options(int argc, char* argv[])
       if(getrlimit(RLIMIT_CPU, &limit))
       {
     TmpErrno = errno;
-    SysError("Unable to get sytem cpu time limit", SYS_ERROR);
+    SysError("Unable to get system cpu time limit", SYS_ERROR);
       }
       SystemTimeLimit = limit.rlim_max;
       if(SoftTimeLimit!=RLIM_INFINITY)
@@ -398,5 +399,3 @@ STS_SNAIL
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

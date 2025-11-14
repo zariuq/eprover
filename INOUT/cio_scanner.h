@@ -89,12 +89,18 @@ typedef unsigned long long TokenType;
 #define FOFXor        (2*FOFEquiv)
 #define FOFNand       (2*FOFXor)
 #define FOFNor        (2*FOFNand)
+#define Application   (2*FOFNor)
+#define Carret        (2*Application)
+#define LambdaQuantor (Carret)
+#define LetToken      (2*LambdaQuantor)
+#define IteToken      (2*LetToken)
 
 
 #define SkipToken     (WhiteSpace | Comment)
 #define Identifier    (Ident | Idnum)
 #define Name          (Identifier | String)
-#define FOFBinOp      (FOFAnd|FOFOr|FOFLRImpl|FOFRLImpl|FOFEquiv|FOFXor|FOFNand|FOFNor)
+//                                                                                     FOOL additions
+#define FOFBinOp      (FOFAnd|FOFOr|FOFLRImpl|FOFRLImpl|FOFEquiv|FOFXor|FOFNand|FOFNor|EqualSign|NegEqualSign)
 #define FOFAssocOp    (FOFAnd|FOFOr)
 
 
@@ -122,7 +128,7 @@ typedef struct tokencell
 {
    TokenType     tok;         /* Type for AcceptTok(), TestTok() ...   */
    DStr_p        literal;     /* Verbatim copy of input for the token  */
-   unsigned long numval;      /* Numerical value (if any) of the token */
+   uintmax_t     numval;      /* Numerical value (if any) of the token */
    DStr_p        comment;     /* Accumulated preceding comments        */
    bool          skipped;     /* Was this token preceded by SkipSpace? */
    DStr_p        source;      /* Ref. to the input stream source       */
@@ -183,7 +189,7 @@ char*     DescribeToken(TokenType token);
 void      PrintToken(FILE* out, Token_p token);
 
 Scanner_p CreateScanner(StreamType type, char *name, bool
-         ignore_comments, char *default_dir);
+                        ignore_comments, char *default_dir, bool fail);
 void      DestroyScanner(Scanner_p  junk);
 
 void      ScannerSetFormat(Scanner_p scanner, IOFormat fmt);
@@ -207,6 +213,7 @@ bool TestIdnum(Token_p akt, char* ids);
         (TestInpNoSkip(in) && TestInpTok(in, toks))
 
 void AktTokenError(Scanner_p in, char* msg, bool syserr);
+void AktTokenWarning(Scanner_p in, char* msg);
 
 void CheckInpTok(Scanner_p in, TokenType toks);
 void CheckInpTokNoSkip(Scanner_p in, TokenType toks);
@@ -225,6 +232,19 @@ void NextToken(Scanner_p in);
 
 Scanner_p ScannerParseInclude(Scanner_p in, StrTree_p *name_selector,
                               StrTree_p *skip_includes);
+
+#ifdef ENABLE_LFHO
+#define PARSE_OPTIONAL_AV_PENALTY(in, var_name) \
+if(TestInpTok((in), Comma)) \
+{ \
+   AcceptInpTok((in), Comma); \
+   var_name = ParseFloat((in)); \
+}
+#else
+#define PARSE_OPTIONAL_AV_PENALTY(in, var_name) /* relax */
+#endif
+
+#define APP_VAR_MULT_DEFAULT 1
 
 #endif
 

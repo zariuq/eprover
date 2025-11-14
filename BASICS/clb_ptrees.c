@@ -1,25 +1,22 @@
 /*-----------------------------------------------------------------------
 
-File  : clb_ptrees.c
+  File  : clb_ptrees.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Functions for pointer storing SPLAY trees.
 
-  Copyright 1998, 1999 by the author.
+  Copyright 1998-2019 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Wed Dec 17 21:17:34 MET 1997
 
-<1> Wed Dec 17 21:17:34 MET 1997
-    New
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "clb_ptrees.h"
 
@@ -69,49 +66,49 @@ static PTree_p splay_ptree(PTree_p tree, void* key)
    {
       if(PLesser(key, tree->key))
       {
-    if(!tree->lson)
-    {
-       break;
-    }
-    if(PLesser(key, tree->lson->key))
-    {
-       tmp = tree->lson;
-       tree->lson = tmp->rson;
-       tmp->rson = tree;
-       tree = tmp;
-       if (!tree->lson)
-       {
-          break;
-       }
-    }
-    right->lson = tree;
-    right = tree;
-    tree = tree->lson;
+         if(!tree->lson)
+         {
+            break;
+         }
+         if(PLesser(key, tree->lson->key))
+         {
+            tmp = tree->lson;
+            tree->lson = tmp->rson;
+            tmp->rson = tree;
+            tree = tmp;
+            if (!tree->lson)
+            {
+               break;
+            }
+         }
+         right->lson = tree;
+         right = tree;
+         tree = tree->lson;
       }
       else if(PGreater(key, tree->key))
       {
-    if (!tree->rson)
-    {
-       break;
-    }
-    if(PGreater(key, tree->rson->key))
-    {
-       tmp = tree->rson;
-       tree->rson = tmp->lson;
-       tmp->lson = tree;
-       tree = tmp;
-       if (!tree->rson)
-       {
-          break;
-       }
-    }
-    left->rson = tree;
-    left = tree;
-    tree = tree->rson;
+         if (!tree->rson)
+         {
+            break;
+         }
+         if(PGreater(key, tree->rson->key))
+         {
+            tmp = tree->rson;
+            tree->rson = tmp->lson;
+            tmp->lson = tree;
+            tree = tmp;
+            if (!tree->rson)
+            {
+               break;
+            }
+         }
+         left->rson = tree;
+         left = tree;
+         tree = tree->rson;
       }
       else
       {
-    break;
+         break;
       }
    }
    left->rson = tree->lson;
@@ -178,16 +175,16 @@ void PTreeFree(PTree_p junk)
 
       while(!PStackEmpty(stack))
       {
-    junk = PStackPopP(stack);
-    if(junk->lson)
-    {
-       PStackPushP(stack, junk->lson);
-    }
-    if(junk->rson)
-    {
-       PStackPushP(stack, junk->rson);
-    }
-    PTreeCellFree(junk);
+         junk = PStackPopP(stack);
+         if(junk->lson)
+         {
+            PStackPushP(stack, junk->lson);
+         }
+         if(junk->rson)
+         {
+            PStackPushP(stack, junk->rson);
+         }
+         PTreeCellFree(junk);
       }
       PStackFree(stack);
    }
@@ -210,7 +207,7 @@ void PTreeFree(PTree_p junk)
 
 PTree_p PTreeInsert(PTree_p *root, PTree_p newnode)
 {
-   if (!*root)
+   if(!*root)
    {
       newnode->lson = newnode->rson = NULL;
       *root = newnode;
@@ -258,9 +255,11 @@ bool PTreeStore(PTree_p *root, void* key)
    PTree_p handle, newnode;
 
    handle = PTreeCellAlloc();
+   //printf("\nPTreeStore: %p\n", handle);
    handle->key = key;
 
    newnode = PTreeInsert(root, handle);
+   //printf("\nNewnode, handle: %p, %p\n", newnode, handle);
 
    if(newnode)
    {
@@ -316,15 +315,15 @@ PTree_p PTreeFindBinary(PTree_p root, void* key)
    {
       if(PLesser(key, root->key))
       {
-    root = root->lson;
+         root = root->lson;
       }
       else if(PGreater(key, root->key))
       {
-    root = root->rson;
+         root = root->rson;
       }
       else
       {
-    break;
+         break;
       }
    }
    return root;
@@ -360,12 +359,12 @@ PTree_p PTreeExtractEntry(PTree_p *root, void* key)
    {
       if (!(*root)->lson)
       {
-    x = (*root)->rson;
+         x = (*root)->rson;
       }
       else
       {
-    x = splay_ptree((*root)->lson, key);
-    x->rson = (*root)->rson;
+         x = splay_ptree((*root)->lson, key);
+         x->rson = (*root)->rson;
       }
       cell = *root;
       cell->lson = cell->rson = NULL;
@@ -472,6 +471,7 @@ bool PTreeMerge(PTree_p *root, PTree_p add)
    PTree_p  tmp;
    bool     res = false;
 
+   //printf("Allocated %p\n", stack);
    PStackPushP(stack, add);
 
    while(!PStackEmpty(stack))
@@ -479,19 +479,20 @@ bool PTreeMerge(PTree_p *root, PTree_p add)
       add = PStackPopP(stack);
       if(add)
       {
-    PStackPushP(stack, add->lson);
-    PStackPushP(stack, add->rson);
-    tmp = PTreeInsert(root, add);
-    if(tmp)
-    {
-       PTreeCellFree(add);
-    }
-    else
-    {
-       res = true;
-    }
+         PStackPushP(stack, add->lson);
+         PStackPushP(stack, add->rson);
+         tmp = PTreeInsert(root, add);
+         if(tmp)
+         {
+            PTreeCellFree(add);
+         }
+         else
+         {
+            res = true;
+         }
       }
    }
+   //printf("Freeing %p\n", stack);
    PStackFree(stack);
    return res;
 }
@@ -501,7 +502,8 @@ bool PTreeMerge(PTree_p *root, PTree_p add)
 //
 // Function: PTreeInsertTree()
 //
-//   Insert the elements stored in add into *root.
+//   Insert the elements stored in add into *root. The tree at add
+//   remains unchanged.
 //
 // Global Variables: -
 //
@@ -520,9 +522,9 @@ void PTreeInsertTree(PTree_p *root, PTree_p add)
       add = PStackPopP(stack);
       if(add)
       {
-    PStackPushP(stack, add->lson);
-    PStackPushP(stack, add->rson);
-    PTreeStore(root, add->key);
+         PStackPushP(stack, add->lson);
+         PStackPushP(stack, add->rson);
+         PTreeStore(root, add->key);
       }
    }
    PStackFree(stack);
@@ -553,9 +555,9 @@ long PTreeNodes(PTree_p root)
       root = PStackPopP(stack);
       if(root)
       {
-    PStackPushP(stack, root->lson);
-    PStackPushP(stack, root->rson);
-    res++;
+         PStackPushP(stack, root->lson);
+         PStackPushP(stack, root->rson);
+         res++;
       }
    }
    PStackFree(stack);
@@ -589,14 +591,14 @@ long PTreeDebugPrint(FILE* out, PTree_p root)
       root = PStackPopP(stack);
       if(root)
       {
-    if(res % 10 == 0)
-    {
-       fprintf(out, "\n#");
-    }
-    fprintf(out, " %7p", root->key);
-    PStackPushP(stack, root->lson);
-    PStackPushP(stack, root->rson);
-    res++;
+         if(res % 10 == 0)
+         {
+            fprintf(out, "\n"COMCHAR);
+         }
+         fprintf(out, " %7p", root->key);
+         PStackPushP(stack, root->lson);
+         PStackPushP(stack, root->rson);
+         res++;
       }
    }
    PStackFree(stack);
@@ -629,7 +631,7 @@ long PStackToPTree(PTree_p *root, PStack_p stack)
    {
       if(PTreeStore(root, PStackElementP(stack,i)))
       {
-    res++;
+         res++;
       }
    }
    return res;
@@ -662,10 +664,10 @@ long PTreeToPStack(PStack_p target_stack, PTree_p root)
       handle = PStackPopP(stack);
       if(handle)
       {
-    PStackPushP(target_stack, handle->key);
-    res++;
-    PStackPushP(stack,handle->lson);
-    PStackPushP(stack,handle->rson);
+         PStackPushP(target_stack, handle->key);
+         res++;
+         PStackPushP(stack,handle->lson);
+         PStackPushP(stack,handle->rson);
       }
    }
    PStackFree(stack);
@@ -702,14 +704,14 @@ void* PTreeSharedElement(PTree_p *tree1, PTree_p tree2)
       handle = PStackPopP(stack);
       if(handle)
       {
-    tmp = PTreeFind(tree1, handle->key);
-    if(tmp)
-    {
-       res = tmp->key;
-       break;
-    }
-    PStackPushP(stack,handle->lson);
-    PStackPushP(stack,handle->rson);
+         tmp = PTreeFind(tree1, handle->key);
+         if(tmp)
+         {
+            res = tmp->key;
+            break;
+         }
+         PStackPushP(stack,handle->lson);
+         PStackPushP(stack,handle->rson);
       }
    }
    PStackFree(stack);
@@ -741,13 +743,13 @@ PTree_p PTreeIntersection(PTree_p tree1, PTree_p tree2)
       handle = PStackPopP(stack);
       if(handle)
       {
-    tmp = PTreeFindBinary(tree1, handle->key);
-    if(tmp)
-    {
-       PTreeStore(&res, handle->key);
-    }
-    PStackPushP(stack,handle->lson);
-    PStackPushP(stack,handle->rson);
+         tmp = PTreeFindBinary(tree1, handle->key);
+         if(tmp)
+         {
+            PTreeStore(&res, handle->key);
+         }
+         PStackPushP(stack,handle->lson);
+         PStackPushP(stack,handle->rson);
       }
    }
    PStackFree(stack);
@@ -777,11 +779,11 @@ long PTreeDestrIntersection(PTree_p *tree1, PTree_p tree2)
    {
       if(PTreeFindBinary(tree2, key))
       {
-    PTreeStore(&tmp, key);
+         PTreeStore(&tmp, key);
       }
       else
       {
-    res++;
+         res++;
       }
    }
    assert(!(*tree1));
@@ -815,21 +817,123 @@ PTree_p PTreeCopy(PTree_p tree)
       handle = PStackPopP(stack);
       if(handle)
       {
-    PTreeStore(&res, handle->key);
-    PStackPushP(stack,handle->lson);
-    PStackPushP(stack,handle->rson);
+         PTreeStore(&res, handle->key);
+         PStackPushP(stack,handle->lson);
+         PStackPushP(stack,handle->rson);
       }
    }
    PStackFree(stack);
    return res;
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: PTreeEquiv()
+//
+//   Determin if two PTrees contain the same pointers.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+bool PTreeEquiv(PTree_p t1, PTree_p t2)
+{
+   bool res =  true;
+   PStack_p iter1 = PTreeTraverseInit(t1);
+   PStack_p iter2 = PTreeTraverseInit(t2);
+
+   PTree_p  handle1, handle2;
+
+   while((handle1 = PTreeTraverseNext(iter1)))
+   {
+      handle2 = PTreeTraverseNext(iter2);
+      if(!handle2 || (handle1->key != handle2->key))
+      {
+         res = false;
+         break;
+      }
+   }
+   if(!handle1)
+   {
+      handle2= PTreeTraverseNext(iter2);
+      if(handle2)
+      {
+         res = false;
+      }
+   }
+   PTreeTraverseExit(iter2);
+   PTreeTraverseExit(iter1);
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PTreeIsSubset()
+//
+//   Determine if pointers stored in sub are a subset of pointers
+//   stored in super.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+bool PTreeIsSubset(PTree_p sub, PTree_p *super)
+{
+   bool res =  true;
+   PStack_p iter = PTreeTraverseInit(sub);
+
+   PTree_p  handle;
+
+   while((handle = PTreeTraverseNext(iter)))
+   {
+      if(!PTreeFind(super, handle->key))
+      {
+         res = false;
+         break;
+      }
+   }
+   PTreeTraverseExit(iter);
+
+   return res;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: PTreeVisitInOrder()
+//
+//   Apply function visitor to every key stored in PTree t. Nodes will be
+//   visited as in inorder traversal. "arg" is an additional (first)
+//   arg to the visitor function.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void PTreeVisitInOrder(PTree_p t, void (*visitor)(void*, void*), void* arg)
+{
+   PStack_p iter = PTreeTraverseInit(t);
+   PTree_p  handle = NULL;
+
+   while((handle = PTreeTraverseNext(iter)))
+   {
+      visitor(arg, handle->key);
+   }
+
+   PTreeTraverseExit(iter);
+}
+
+
 AVL_TRAVERSE_DEFINITION(PTree, PTree_p)
+
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-

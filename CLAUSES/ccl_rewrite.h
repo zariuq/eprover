@@ -60,29 +60,30 @@ typedef struct rw_desc_cell
 #define RWDescCellFree(junk) SizeFree(junk, sizeof(RWDescCell))
 
 
-extern long RewriteAttempts;
-extern long RewriteSuccesses;
-extern long RewriteUnboundVarFails;
-extern bool RewriteStrongRHSInst;
-extern long BWRWMatchAttempts;
-extern long BWRWMatchSuccesses;
+extern unsigned long RewriteAttempts;
+extern unsigned long RewriteSuccesses;
+extern unsigned long RewriteUnboundVarFails;
+extern unsigned long RewriteUncached;
+extern unsigned long BWRWMatchAttempts;
+extern unsigned long BWRWMatchSuccesses;
 
 
 Term_p TermComputeLINormalform(OCB_p ocb, TB_p bank, Term_p term,
                 ClauseSet_p *demodulators,
                 RewriteLevel level,
                                bool prefer_general,
-                               bool restricted_rw);
+                               bool restricted_rw,
+                               bool lambda_demod);
 
-bool ClauseComputeLINormalform(OCB_p ocb, TB_p bank, Clause_p
-                clause, ClauseSet_p *demodulators,
-                RewriteLevel level, bool
-                prefer_general);
+long ClauseComputeLINormalform(OCB_p ocb, TB_p bank, Clause_p
+                               clause, ClauseSet_p *demodulators,
+                               RewriteLevel level, bool prefer_general,
+                               bool lambda_demod);
 
 long ClauseSetComputeLINormalform(OCB_p ocb, TB_p bank, ClauseSet_p
               set, ClauseSet_p *demodulators,
-              RewriteLevel level, bool
-              prefer_general);
+              RewriteLevel level, bool prefer_general,
+              bool lambda_demod);
 
 bool FindRewritableClauses(OCB_p ocb, ClauseSet_p set,
             PStack_p results, Clause_p
@@ -92,13 +93,10 @@ long FindRewritableClausesIndexed(OCB_p ocb, SubtermIndex_p index,
                                   PStack_p stack, Clause_p new_demod,
                                   SysDate nf_date);
 
+bool ClauseLocalRW(OCB_p ocb, Clause_p clause);
+
 #endif
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

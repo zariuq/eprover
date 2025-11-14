@@ -48,6 +48,7 @@ typedef enum
    OPT_OUTPUT,
    OPT_FILTER,
    OPT_SEED_SYMBOLS,
+   OPT_SEEDS,
    OPT_SEED_SUBSAMPLE,
    OPT_SEED_METHODS,
    OPT_DUMP_FILTER,
@@ -94,10 +95,8 @@ OptCell opts[] =
    {OPT_VERBOSE,
     'v', "verbose",
     OptArg, "1",
-    "Verbose comments on the progress of the program. This differs "
-    "from the output level (below) in that technical information is "
-    "printed to stderr, while the output level determines which "
-    "logical manipulations of the clauses are printed to stdout."},
+    "Verbose comments on the progress of the program. This technical "
+    "information is printed to stderr."},
 
    {OPT_OUTPUT,
     'o', "output-file",
@@ -132,6 +131,12 @@ OptCell opts[] =
     "symbols to use. 'p' indicates predicate symbols, 'f' non-constant "
     "function symbols, and 'c' constants. Note that this will create "
     "potentially multiple output files for each activated symbols."},
+
+   {OPT_SEEDS,
+    '\0', "seeds",
+    ReqArg, NULL,
+    "Explicitly specify the symbols that should be used as seed symbols for "
+    "axiom extraction. This overwrites --seed-subsample and --seed-symbols."},
 
    {OPT_SEED_SUBSAMPLE,
     '\0', "seed-subsample",
@@ -233,7 +238,9 @@ bool     seed_preds   = false,
          seed_consts  = false,
          seed_large   = false,
          seed_diverse = false,
-         seed_all     = true;
+         seed_all     = true,
+         app_encode   = false;
+char*    seedstr      = NULL;
 
 SubSampleMethod subsample   = SubSNone;
 long            sample_size = LONG_MAX;
@@ -287,17 +294,18 @@ void filter_problem(StructFOFSpec_p ctrl,
                            clauses,
                            formulas);
 
-   fprintf(GlobalOut, "# Filter: %s goes into file %s\n",
+   fprintf(GlobalOut, COMCHAR" Filter: %s goes into file %s\n",
            filter->name,
            DStrView(filename));
 
    fp = fopen(DStrView(filename), "w");
-   fprintf(fp, "%% Filter %s on file %s\n",
+   fprintf(fp, COMCHAR" Filter %s on file %s\n",
            filter->name, corename);
    if(desc)
    {
       fprintf(fp, "%s", desc);
    }
+   SigPrintTypeDeclsTSTP(fp, ctrl->terms->sig);
    PStackClausePrintTSTP(fp, clauses);
    PStackFormulaPrintTSTP(fp, formulas);
    fclose(fp);
@@ -405,21 +413,21 @@ void seeded_filter_all(StructFOFSpec_p ctrl,
    FormulaStackCondSetType(symb_formulas, CPTypeHypothesis);
 
    DStrAppendStr(desc, "% Seed symbol: ");
-   DStrAppendStr(desc, SigFindName(ctrl->sig, seed_symbol));
+   DStrAppendStr(desc, SigFindName(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, " = ");
    DStrAppendInt(desc, seed_symbol);
    DStrAppendStr(desc, "\n% Seeds      : All\n");
    DStrAppendStr(desc, "% Arity      : ");
-   DStrAppendInt(desc, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(desc, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, "\n% Type       : ");
-   DStrAppendStr(desc, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(desc, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "Predicate\n":"Function\n");
 
    DStrAppendStr(name, corename);
    DStrAppendStr(name, "_SA_");
-   DStrAppendStr(name, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(name, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "P":"F");
-   DStrAppendInt(name, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(name, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(name, "_");
    DStrAppendInt(name, seed_symbol);
 
@@ -479,21 +487,21 @@ void seeded_filter_largest(StructFOFSpec_p ctrl,
    }
 
    DStrAppendStr(desc, "% Seed symbol: ");
-   DStrAppendStr(desc, SigFindName(ctrl->sig, seed_symbol));
+   DStrAppendStr(desc, SigFindName(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, " = ");
    DStrAppendInt(desc, seed_symbol);
    DStrAppendStr(desc, "\n% Seeds      : Largest\n");
    DStrAppendStr(desc, "% Arity      : ");
-   DStrAppendInt(desc, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(desc, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, "\n% Type       : ");
-   DStrAppendStr(desc, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(desc, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "Predicate\n":"Function\n");
 
    DStrAppendStr(name, corename);
    DStrAppendStr(name, "_SL_");
-   DStrAppendStr(name, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(name, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "P":"F");
-   DStrAppendInt(name, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(name, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(name, "_");
    DStrAppendInt(name, seed_symbol);
 
@@ -555,21 +563,21 @@ void seeded_filter_diverse(StructFOFSpec_p ctrl,
    }
 
    DStrAppendStr(desc, "% Seed symbol: ");
-   DStrAppendStr(desc, SigFindName(ctrl->sig, seed_symbol));
+   DStrAppendStr(desc, SigFindName(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, " = ");
    DStrAppendInt(desc, seed_symbol);
    DStrAppendStr(desc, "\n% Seeds      : Diverse\n");
    DStrAppendStr(desc, "% Arity      : ");
-   DStrAppendInt(desc, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(desc, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(desc, "\n% Type       : ");
-   DStrAppendStr(desc, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(desc, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "Predicate\n":"Function\n");
 
    DStrAppendStr(name, corename);
    DStrAppendStr(name, "_SD_");
-   DStrAppendStr(name, SigIsPredicate(ctrl->sig, seed_symbol)?
+   DStrAppendStr(name, SigIsPredicate(ctrl->terms->sig, seed_symbol)?
                  "P":"F");
-   DStrAppendInt(name, SigFindArity(ctrl->sig, seed_symbol));
+   DStrAppendInt(name, SigFindArity(ctrl->terms->sig, seed_symbol));
    DStrAppendStr(name, "_");
    DStrAppendInt(name, seed_symbol);
 
@@ -621,7 +629,7 @@ void subsample_seed_symbols(StructFOFSpec_p ctrl, PStack_p seed_symbols)
    case SubSRand:
          for(i=0; i<array_size; i++)
          {
-            weight_array[i].weight = JKISSRandDouble();
+            weight_array[i].weight = JKISSRandDouble(NULL);
             weight_array[i].object.i_val = PStackPopInt(seed_symbols);
          }
          assert(PStackEmpty(seed_symbols));
@@ -659,6 +667,57 @@ void subsample_seed_symbols(StructFOFSpec_p ctrl, PStack_p seed_symbols)
 }
 
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: decode_seed_symbols()
+//
+//   Parse the symbols from seedstr, find their encoding, and put them
+//   onto the provided stack. Terminate with error if there is an
+//   unknown symbol.
+//
+// Global Variables: -
+//
+// Side Effects    : May terminate program, memory operations
+//
+/----------------------------------------------------------------------*/
+
+void decode_seed_symbols(Sig_p sig, char* seedstr, PStack_p seed_symbols)
+{
+   DStr_p id = DStrAlloc();
+   FunCode f_code;
+
+   Scanner_p in = CreateScanner(StreamTypeOptionString, seedstr,
+                                true, NULL, true);
+   CheckInpTok(in, FuncSymbStartToken);
+   FuncSymbParse(in, id);
+   f_code = SigFindFCode(sig, DStrView(id));
+   if(!f_code)
+   {
+
+      Error("User-requested symbol %s unknown while parsing option --seeds",
+            USAGE_ERROR, DStrView(id) );
+   }
+   PStackPushInt(seed_symbols, f_code);
+
+   while(TestInpTok(in, Comma))
+   {
+      AcceptInpTok(in, Comma);
+      DStrReset(id);
+      FuncSymbParse(in, id);
+      f_code = SigFindFCode(sig, DStrView(id));
+      if(!f_code)
+      {
+         Error("User-requested symbol %s unknown while parsing option --seeds",
+               USAGE_ERROR, DStrView(id));
+      }
+      PStackPushInt(seed_symbols, f_code);
+   }
+   DestroyScanner(in);
+   DStrFree(id);
+}
+
+
 /*-----------------------------------------------------------------------
 //
 // Function: seeded_filters()
@@ -680,8 +739,15 @@ void seeded_filters(StructFOFSpec_p ctrl,
    PStack_p seed_symbols = PStackAlloc();
    FunCode seed;
 
-   find_seed_symbols(ctrl->sig, seed_symbols);
-   subsample_seed_symbols(ctrl, seed_symbols);
+   if(seedstr)
+   {
+      decode_seed_symbols(ctrl->terms->sig, seedstr, seed_symbols);
+   }
+   else
+   {
+      find_seed_symbols(ctrl->terms->sig, seed_symbols);
+      subsample_seed_symbols(ctrl, seed_symbols);
+   }
 
    while(!PStackEmpty(seed_symbols))
    {
@@ -759,7 +825,7 @@ int main(int argc, char* argv[])
    if(filtername)
    {
       filters = AxFilterSetAlloc();
-      in = CreateScanner(StreamTypeFile, filtername, true, NULL);
+      in = CreateScanner(StreamTypeFile, filtername, true, NULL, true);
       AxFilterSetParse(in, filters);
       DestroyScanner(in);
    }
@@ -788,11 +854,12 @@ int main(int argc, char* argv[])
    FREE(tname);
 
    ctrl = StructFOFSpecAlloc();
-   StructFOFSpecParseAxioms(ctrl, prob_names, parse_format);
-   StructFOFSpecInitDistrib(ctrl);
+   StructFOFSpecParseAxioms(ctrl, prob_names, parse_format, NULL);
+   StructFOFSpecInitDistrib(ctrl, false);
+   //GenDistribPrint(stdout, ctrl->f_distrib, 10);
    StructFOFSpecResetShared(ctrl);
 
-   if(seed_preds || seed_funs || seed_consts)
+   if(seed_preds || seed_funs || seed_consts || seedstr)
    {
       seeded_filters(ctrl, filters, DStrView(corename));
    }
@@ -891,6 +958,9 @@ CLState_p process_options(int argc, char* argv[])
                }
             }
             break;
+      case OPT_SEEDS:
+            seedstr = arg;
+            break;
       case OPT_SEED_SUBSAMPLE:
             if(strlen(arg)<2 ||
                ((arg[0] != 'm') && (arg[0] != 'l') && (arg[0] != 'r' )) ||
@@ -973,7 +1043,7 @@ problem specifications that are easier to handle for a theorem prover,\n\
 but still are likely to contain all the axioms necessary for a proof\n\
 (if one exists).\n\
 \n\
-In dfault mode, the program reads a problem specification and an\n\
+In default mode, the program reads a problem specification and an\n\
 (optional) filter specification, and produces one reduced output file \n\
 for each filter given. Note that while all standard input formats (LOP,\n\
 TPTP-2 and TPTP-3 are supported, output is only and automatically in\n\

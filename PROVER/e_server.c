@@ -187,11 +187,12 @@ OptCell opts[] =
     NoArg, NULL,
     NULL}
 };
-IOFormat          parse_format = TSTPFormat;
-char              *outname    = NULL;
-char              *filtername = NULL;
-char              *prover     = "eprover";
-int               port        = 3666;
+IOFormat parse_format = TSTPFormat;
+char     *outname    = NULL;
+char     *filtername = NULL;
+char     *prover     = "eprover";
+int      port        = 3666;
+bool     app_encode = false;
 
 
 /*---------------------------------------------------------------------*/
@@ -247,7 +248,7 @@ int main(int argc, char* argv[])
    if(filtername)
    {
       filters = AxFilterSetAlloc();
-      in = CreateScanner(StreamTypeFile, filtername, true, NULL);
+      in = CreateScanner(StreamTypeFile, filtername, true, NULL, true);
       AxFilterSetParse(in, filters);
       DestroyScanner(in);
    }
@@ -261,8 +262,8 @@ int main(int argc, char* argv[])
    }
 
    ctrl = StructFOFSpecAlloc();
-   StructFOFSpecParseAxioms(ctrl, prob_names, parse_format);
-   StructFOFSpecInitDistrib(ctrl);
+   StructFOFSpecParseAxioms(ctrl, prob_names, parse_format, NULL);
+   StructFOFSpecInitDistrib(ctrl, false);
    StructFOFSpecResetShared(ctrl);
 
    /* Do stuff */
@@ -482,5 +483,3 @@ STS_SNAIL
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

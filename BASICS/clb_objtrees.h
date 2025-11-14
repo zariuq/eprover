@@ -38,7 +38,6 @@ typedef void (*ObjDelFun)(void *junk);
 
 typedef PTree_p PObjTree_p;
 
-
 /*---------------------------------------------------------------------*/
 /*                Exported Functions and Variables                     */
 /*---------------------------------------------------------------------*/
@@ -66,13 +65,11 @@ void       PObjTreeFree(PObjTree_p root, ObjDelFun del_fun);
 
 long       PObjTreeNodes(PObjTree_p root);
 
+void       DummyObjDelFun(void* Junk);
+
+
 #endif
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

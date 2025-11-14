@@ -26,12 +26,14 @@ Changes
 #define CHE_WFCB_ADMIN
 
 #include <che_clauseweight.h>
+#include <che_dagweight.h>
 #include <che_varweights.h>
 #include <che_funweights.h>
 #include <che_orientweight.h>
 #include <che_simweight.h>
 #include <che_fifo.h>
 #include <che_lifo.h>
+#include <che_random.h>
 #include <che_learning.h>
 #include <che_termweight.h>
 #include <che_tfidfweight.h>
@@ -39,6 +41,8 @@ Changes
 #include <che_treeweight.h>
 #include <che_prefixweight.h>
 #include <che_strucweight.h>
+#include <che_diversityweight.h>
+
 
 
 /*---------------------------------------------------------------------*/
@@ -82,8 +86,3 @@ long         WeightFunDefListParse(WFCBAdmin_p set, Scanner_p in,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
-
-
-

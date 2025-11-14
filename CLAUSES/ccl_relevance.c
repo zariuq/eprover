@@ -224,8 +224,8 @@ static void proofstate_rel_prune(ProofState_p state,
    PStackPointer i, base;
    PList_p       set;
 
-   GCDeregisterFormulaSet(state->gc_terms, state->f_axioms);
-   GCDeregisterClauseSet(state->gc_terms, state->axioms);
+   TBGCDeregisterFormulaSet(state->terms, state->f_axioms);
+   TBGCDeregisterClauseSet(state->terms, state->axioms);
 
    for(i=0; i<level; i++)
    {
@@ -249,8 +249,8 @@ static void proofstate_rel_prune(ProofState_p state,
    state->axioms   = new_ax;
    state->f_axioms = new_fax;
 
-   GCRegisterFormulaSet(state->gc_terms, state->f_axioms);
-   GCRegisterClauseSet(state->gc_terms, state->axioms);
+   TBGCRegisterFormulaSet(state->terms, state->f_axioms);
+   TBGCRegisterClauseSet(state->terms, state->axioms);
 }
 
 
@@ -478,7 +478,7 @@ Relevance_p RelevanceDataCompute(ProofState_p state)
 
 /*-----------------------------------------------------------------------
 //
-// Function: ProofStatePreprocess()
+// Function: ProofStateRelevancyProcess()
 //
 //   Perform proof state preprocssing, in particular compute relevancy
 //   data and perform relevancy pruning.
@@ -489,7 +489,7 @@ Relevance_p RelevanceDataCompute(ProofState_p state)
 //
 /----------------------------------------------------------------------*/
 
-long ProofStatePreprocess(ProofState_p state, long level)
+long ProofStateRelevancyProcess(ProofState_p state, long level)
 {
    Relevance_p reldata;
    long old_axno, new_axno;
@@ -498,6 +498,7 @@ long ProofStatePreprocess(ProofState_p state, long level)
    {
       return 0;
    }
+   VERBOUT("Relevance extraction started.\n");
    reldata = RelevanceDataCompute(state);
 
    old_axno = ProofStateAxNo(state);
@@ -505,6 +506,7 @@ long ProofStatePreprocess(ProofState_p state, long level)
    new_axno = ProofStateAxNo(state);
 
    RelevanceFree(reldata);
+   VERBOUT("Relevance extraction done.\n");
 
   return old_axno-new_axno;
 }
@@ -513,5 +515,3 @@ long ProofStatePreprocess(ProofState_p state, long level)
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

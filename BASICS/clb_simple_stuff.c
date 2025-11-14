@@ -33,6 +33,12 @@ static unsigned int xstate = 123456789,
    zstate = 43219876,
    cstate = 6543217; /* State for KISS RNG*/
 
+
+static RandStateCell rand_state = {123456789,987654321,43219876,6543217};
+
+ProblemType problemType = PROBLEM_NOT_INIT;
+
+
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
@@ -47,6 +53,43 @@ static unsigned int xstate = 123456789,
 /*---------------------------------------------------------------------*/
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: StrDistance()
+//
+//   Compute distance of two strings (number of different characters,
+//   plus difference in length.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+int StrDistance(const char* a, const char* b)
+{
+   int dist = 0;
+   while(*a && *b)
+   {
+      dist += *a == *b ? 0 : 1;
+      a++;
+      b++;
+   }
+   while(*a)
+   {
+      a++;
+      dist++;
+   }
+   while(*b)
+   {
+      b++;
+      dist++;
+   }
+   return dist;
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -88,11 +131,15 @@ int WeightedObjectCompareFun(WeightedObject_p o1, WeightedObject_p o2)
 //
 /----------------------------------------------------------------------*/
 
-void JKISSSeed(int seed1, int seed2, int seed3)
+void JKISSSeed(RandState_p state, int seed1, int seed2, int seed3)
 {
-   xstate = seed1;
-   ystate = seed2;
-   zstate = seed3;
+   if(!state)
+   {
+      state = &rand_state;
+   }
+   state->xstate = seed1;
+   state->ystate = seed2;
+   state->zstate = seed3;
 }
 
 
@@ -101,7 +148,7 @@ void JKISSSeed(int seed1, int seed2, int seed3)
 // Function: JKISSRand()
 //
 //   Improved "Keep It Simple, Stupid" RNG generator, adapted from the
-//   public domain version by David Jones (d.jones@cs.ucl.ac.uk).
+//   public domain version by Davida Jones (d.jones@cs.ucl.ac.uk).
 //
 // Global Variables: xstate, ystate, zstate, cstate
 //
@@ -109,9 +156,14 @@ void JKISSSeed(int seed1, int seed2, int seed3)
 //
 /----------------------------------------------------------------------*/
 
-unsigned JKISSRand()
+unsigned JKISSRand(RandState_p state)
 {
    unsigned long long t;
+
+   if(!state)
+   {
+      state = &rand_state;
+   }
    xstate = 314527869 * xstate + 1234567;
    ystate ^= ystate << 5;
    ystate ^= ystate >> 7;
@@ -134,11 +186,62 @@ unsigned JKISSRand()
 //
 /----------------------------------------------------------------------*/
 
-double JKISSRandDouble()
+double JKISSRandDouble(RandState_p state)
 {
-   return JKISSRand() / 4294967296.0;
+   return JKISSRand(state) / 4294967296.0;
 }
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: IndentStr()
+//
+//   Return a pointer to a string of level spaces, or MAXINDENTSPACES
+//   if this is smaller. Not reentrant.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+char* IndentStr(int level)
+{
+   static char spaces[MAXINDENTSPACES+1];
+   int i;
+
+   for(i=0; i<MIN(MAXINDENTSPACES, level); i++)
+   {
+      spaces[i] = ' ';
+   }
+   spaces[i] = '\0';
+
+   return spaces;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: StringStartsWith()
+//
+//   Determines if string pattern starts with string prefix.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool StringStartsWith(const char* pattern, const char* prefix)
+{
+   while(*prefix)
+   {
+      if(!*pattern || *prefix++ != *pattern++)
+      {
+         return false;
+      }
+   }
+   return true;
+}
 
 
 /*-----------------------------------------------------------------------
@@ -169,12 +272,13 @@ int StringIndex(char* key, char* list[])
    return -1;
 }
 
+
 /*-----------------------------------------------------------------------
 //
-// Function: IndentStr()
+// Function: StringArrayCardinality()
 //
-//   Return a pointer to a string of level spaces, or MAXINDENTSPACES
-//   if this is smaller. Not reentrant.
+//   Return the number of initial non-NULL entries in a
+//   NULL-terminated string array.
 //
 // Global Variables: -
 //
@@ -182,18 +286,84 @@ int StringIndex(char* key, char* list[])
 //
 /----------------------------------------------------------------------*/
 
-char* IndentStr(int level)
+long StringArrayCardinality(char *array[])
 {
-   static char spaces[MAXINDENTSPACES+1];
-   int i;
+   long i;
 
-   for(i=0; i<MIN(MAXINDENTSPACES, level); i++)
+   for(i=0; array[i]; i++)
    {
-      spaces[i] = ' ';
    }
-   spaces[i] = '\0';
+   return i;
+}
 
-   return spaces;
+
+/*-----------------------------------------------------------------------
+//
+// Function: ComputeGCD()
+//
+//   Compute the Greatest Common Divisor of two (positive)
+//   longs. Returns 0 if both are 0 or one is negative.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+long ComputeGCD(long a, long b)
+{
+   if((a<0) || (b<0))
+   {
+      return 0;
+   }
+   while(true)
+   {
+      if(a==0)
+      {
+         return b;
+      }
+      if(b==0)
+      {
+         return a;
+      }
+      if(a>b)
+      {
+         a = a%b;
+      }
+      else
+      {
+         b = b%a;
+      }
+   }
+   return a;
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: SetProblemType()
+//
+//   Changes problem type to t if the problem type was not initialized.
+//   If user tries to overried the problem type the error is reported.
+//
+// Global Variables: problemType
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SetProblemType(ProblemType t)
+{
+  if(problemType == PROBLEM_NOT_INIT || problemType == t)
+  {
+     problemType = t;
+  }
+  else
+  {
+     Error("Mixing of first order and higher order syntax is not allowed.",
+           SYNTAX_ERROR);
+  }
 }
 
 

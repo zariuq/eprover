@@ -16,9 +16,13 @@
 \usepackage{estyle}
 \usepackage{supertabular}
 \usepackage{url}
+\usepackage{graphicx}
+
+\renewcommand{\textfraction}{.1}
+\renewcommand{\topfraction}{.9}
 
 \author{Stephan Schulz}
-\title{E 2.0\\[1.5ex]User Manual\\[1.5ex]{\normalsize --preliminary
+\title{\includegraphics[width=4cm]{eicon333.png}\\[5ex]E 3.3\\[1.5ex]User Manual\\[1.5ex]{\normalsize --preliminary
     version--}}
 
 \makeindex{}
@@ -27,13 +31,14 @@
 \maketitle{}
 
 \begin{abstract}
-  E is an equational theorem prover for full first-order logic, based
-  on superposition and rewriting. In this preliminary manual we first
-  give a short introduction for impatient new users, and then cover
-  calculus and proof procedure. The manual covers proof search control
-  and related options, followed by input and output formats. Finally,
-  it describes some additional tools that are part of the E
-  distribution.
+  E is an equational theorem prover for full first-order logic and
+  monomorphic higher-order logic, based on superposition and
+  rewriting. In this perpetually preliminary manual we first give a
+  short introduction and basic usage information for new users, and
+  then cover calculus and proof procedure. The manual also covers
+  proof search control and related options, followed by input and
+  output formats. Finally, it describes some additional tools that are
+  part of the E distribution.
 \end{abstract}
 
 \tableofcontents{}
@@ -43,7 +48,8 @@
 
 This is a short and currently quite sketchy documentation of the
 equational theorem prover E. E is an purely equational theorem prover
-for full first-order logic with equality. It is based on
+for full first-order logic with equality, and, as of E~3.0, for
+monomorphic higher-order logic. It is primarily based on
 paramodulation and rewriting. This means that E reads a set of
 formulas and/or clauses and saturates it by systematically applying a
 number of inference rules until either all possible (non-redundant)
@@ -55,16 +61,27 @@ Even after 20 years, E is still a moving target. However, most recent
 releases have been quite stable, and the prover is being used
 productively by several independent groups of people. This manual
 should enable you to experiment with the prover and to use some of its
-more advanced features.
+more advanced features. Be aware that it often lags behind the
+implementation. The ultimate reference is the source code. Also, the
+help page (produced \texttt{eprover -h} and equivalent to the UNIX man
+page delivered with the prover) is always an up-to-date documentation
+of the available command line options
 
 The manual assumes a working knowledge of refutational theorem
-proving, which can be gained from e.g.~\cite{CL73}. For a short
-description of E including performance data,
-see~\cite{Schulz:IJCAR-2004}. A more detailed description has been
-published as~\cite{Schulz:AICOM-2002}, while the most recent published
-description is~\cite{Schulz:LPAR-2013}. Most papers on E and much more
-information is available at or a few hops away from the E home page,
-\url{http://www.eprover.org}.
+proving, which can be gained from e.g.~\cite{CL73}. The calculus is
+(mostly) a specialisation of superposition as described by Bachmair
+and Ganzinger~\cite{BG94}.
+
+The primary description of E has been published
+as~\cite{Schulz:AICOM-2002}, while the most recent published
+descriptions are~\cite{Schulz:LPAR-2013} (including the extension to
+many-sorted logic) and~\cite{SCV:CADE-2019} (including optional
+extension to LFHO and integration of PicoSAT). A more extensive
+description of the LFHO extension can be found
+in~\cite{VBCS:TACAS-2019,VBCS:STTT-2021}. Extensions to full higher
+order logic are covered in~\cite{VBS:TACAS-2023}. Most papers on E and
+much more information is available at or a few hops away from the E
+home page, \url{https://www.eprover.org}.
 
 Some other provers have influenced the design of E and may be
 referenced in the course of this manual. These include
@@ -72,65 +89,77 @@ SETHEO\index{SETHEO}~\cite{MILSGSM:JAR-97},
 Otter\index{Otter}~\cite{Mc94,MW:JAR-97},
 SPASS\index{SPASS}~\cite{WGR96,WABCEKTT:CADE-99},
 DISCOUNT~\cite{DKS97}, Waldmeister~\cite{BHF96,HJL:CADE-99} and
-Vampire\index{Vampire}~\cite{RV:AICOM-2002,RV:IJCAR-2001}.
+Vampire\index{Vampire}~\cite{RV:AICOM-2002,RV:IJCAR-2001,KV:CAV-2013}.
 
 
 \chapter{Getting Started}
 \label{sec:start}
 
-Installation of E should be straightforward. The file \texttt{README}
-in the main directory of the distribution contains the necessary
-information. After building, you will find the stand-alone executable
-\texttt{E/PROVER/eprover}.
+Installation of E should be straightforward, but requires a standard
+UNIX/Linux build environment, including \texttt{/bin/sh}, \texttt{gcc}
+(or an equivalent compiler), and \texttt{make}. The file
+\texttt{README} (or, somewhat nicer, \texttt{README.md}) in the main
+directory of the distribution contains the necessary
+information. After configuring and building the system, you will find
+the stand-alone executable \texttt{E/PROVER/eprover}, or
+\texttt{E/PROVER/eprover-ho} if you configured the system with support
+for higher-order logic.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \begin{tabular}{lp{8cm}}
+    \hline
+    \texttt{--satauto}
+    & Choose literal selection strategy,  clause
+      evaluation heuristic, term ordering and other search parameters
+      automagically\index{xyzzy}, based on problem features.\\
+    \texttt{--auto}
+    & As \texttt{--satauto}, but add heuristic
+      specification pruning using one of several instantiation of the SInE
+      algorithm~\cite{HV:CADE-2011} for large specifications. This makes
+      the prover potentially incomplete.\\
+    \texttt{--auto-schedule[=k]}
+    & As \texttt{--auto}, but try not one, but
+      several different strategies. If the optional argument is given, E
+      will uses up to that number of cores to run the schedule in
+      parallel.\\
+    \texttt{--memory-limit=xx}
+    & Tell the prover how much memory
+      (measured in MB) to use at most. In automatic mode E will optimize
+      its behaviour for this amount (3 2~MB will work, 256~MB is
+      reasonable, 1024~MB is what I use. \emph{More is
+      better}\footnotemark, but if you go over
+      your physical memory, you will probably experience \emph{very} heavy
+      swapping.) Due to limitations of \texttt{rlim\_t}, values over 2047
+      may not work on all platforms. If you have ab up-to-date machine
+      and plan on running the prover for a few minutes at most, this has
+      become a lot less critical than in the past.\\
+    \hline
+  \end{tabular}
+  \normalsize
+  \caption{Suggested options for \emph{automatic mode}}
+  \label{tab:auto_options}
+\end{table}
+\footnotetext{Emphasis added for E~0.7 and up, which globally cache
+  rewrite steps.}
 
 E is controlled by a very wide range of parameters. However, if you do
 not want to bother with the details, you can leave configuration for a
-problem to the prover. To use this feature, use the following command
-line options:
+problem to the prover. To use this feature, use the command
+line options from Table~\ref{tab:auto_options}.
 
-\bigskip
-\noindent
-\begin{tabular}{lp{7.5cm}}
-  \texttt{--autosat}
-  & Choose a literal selection strategy, a clause
-    evaluation heuristic, and a term ordering automagically\index{xyzzy} (based on
-    problem features).\\
-  \texttt{--auto}
-  & As \texttt{--autosat}, but add heuristic
-    specification pruning using one of several instantiation of the SInE
-    algorithm~\cite{HV:CADE-2011} for large specifications.\\
-  a\texttt{--auto-schedule}
-  & As \texttt{--auto}, but try not one, but
-    up to 5 different strategies. \\
-  \texttt{--memory-limit=xx}
-  & Tell the prover how much memory
-    (measured in MB) to use at most. In automatic mode E will optimize
-    its behaviour for this amount (32~MB will work, 128~MB is
-    reasonable, 1024~MB is what I use. \emph{More is
-    better}\footnotemark, but if you go over
-    your physical memory, you will probably experience \emph{very} heavy
-    swapping.) Due to limitations of \texttt{rlim\_t}, values over 2047
-    may not work on all platforms.\\
-\end{tabular}
-\footnotetext{Emphasis added for E~0.7 and up, which globally cache
-  rewrite steps.}
 \begin{example}
   If you happen to have a workstation with 64 MB RAM\footnote{Yes,
     this is outdated. If it still applies to you, get a new
     computer! It will still work ok, though.}, the following command
-  is reasonable:
-\small
+  is reasonable:\nopagebreak
+\small\nopagebreak
 \begin{verbatim}
 eprover --auto --memory-limit=48 PUZ031-1+rm_eq_rstfp.lop
 \end{verbatim}
   \normalsize
 \end{example}
-
-
-This documentation will probably lag behind the development of the
-latest version of the prover for quite some time. To find out more
-about the options available, type \texttt{eprover --help} (or consult
-the source code included with the distribution).
 
 
 
@@ -223,7 +252,7 @@ We extend $>_L$ to clauses by defining $>_C = >_L>_L$, i.e.\ we
 compare clauses as multi-sets of literals.
 
 We write $s[t\leftarrow t']$ to denote the term $s$ in which every
-occurance of the subterm $t$ has been replaced by $t'$. We extend this
+occurrence of the subterm $t$ has been replaced by $t'$. We extend this
 notion to literals and clauses (i.e.\ $C[t\leftarrow t']$ is the
 clause $C$ in which all occurrences of $t$ have been replaced by
 $t'$).
@@ -361,8 +390,12 @@ variables.
      paramodulation, $\sigma(\neqn{u}{v})$ is eligible for resolution,
      and $u|_p \notin V$.}
 
-   This inference rule is an alternative to (SN) that performs better
-   in practice.
+   This inference rule is an alternative to (SN). Note that the
+   difference is that \emph{every} occurrence of the subterm unified
+   with the right-hand side of the rewriting clause is replaced by the
+   (instance of) the left hand side in the (instance of) the clause
+   that is rewritten. This single rule usually performs better than a
+   sequence of conventional superpositions in practice.
 
 \item \emph{Simultaneous superposition into positive literals}
   \index{simultaneous superposition}
@@ -375,7 +408,7 @@ variables.
     and $u|_p \notin V$.}
 
   This inference rule is an alternative to (SP) that performs better
-  in practice.
+  in practice. See the note on the previous rule.
 
  \item \emph{Equality factoring}\index{equality factoring}:
 
@@ -450,7 +483,7 @@ variables.
  \item \emph{Negative simplify-reflect\index{simplify-reflect}}
 
    \bigskip (NS) \CInferenz{\neqn{s}{t} \phantom{ae}
-     \neqn{\sigma(s)}{\sigma(t)\vee R}}{\neqn{s}{t} \phantom{aee} R}{}
+     \eqn{\sigma(s)}{\sigma(t)\vee R}}{\neqn{s}{t} \phantom{aee} R}{}
 
 % \item \emph{Contextual (top level) simplify-reflect\index{contextual
 %       simplify-reflect}}
@@ -465,12 +498,9 @@ variables.
  \item \emph{Tautology deletion}\index{tautology deletion}:
 
    \bigskip (TD) \CInferenz{C}{}{if C is a tautology\footnotemark{}}
-   \footnotetext{This rule can only be implemented approximately, as
-     the problem of recognizing tautologies is only semi-decidable in
-     equational logic. Current versions of
-     E try to detect tautologies by checking if the ground-completed
-     negative literals imply at least one of the positive literals, as
-     suggested in~\cite{NN:RTA-93}.}
+   \footnotetext{Current versions of E detect tautologies by checking
+     if the ground-completed negative literals imply at least one of
+     the positive literals, as suggested in~\cite{NN:RTA-93}.}
 
  \item \emph{Deletion of duplicate literals}:
 
@@ -613,7 +643,7 @@ conjecture, and then recursively apply this process again.
     in more formulas. The second counts the number of subterms which
     contain the symbol as the top symbol.
   \item \texttt{hypos} or \texttt{nohypos} determines if clauses and
-    formulas of type \texttt{hypothesis} are used as additional seeds
+    formulas of type \texttt{hy\-po\-the\-sis} are used as additional seeds
     for the analysis.
   \item \texttt{<benevolence>} is a floating point value that determines
     how much more general a function symbol in a clause or formula is
@@ -718,6 +748,10 @@ specifications.
       \quad\quad \= \quad\quad \= \quad\quad \=  \quad\quad \= \quad\quad \= \kill
       \# Input: Axioms in U, P is empty\\
       while U $\not= \emptyset{}$ begin\+\\
+         \# First check for propositional unsat (Section \ref{sec:cdcl})\\
+         if \text{prop\_trigger}(U,P)\+\\
+            if \text{prop\_unsat\_check}(U,P)\+\\
+                 SUCCESS, Proof found\-\-\\
         c := select(U)\\
         U := U $\backslash$ \{c\}\\
 
@@ -743,6 +777,7 @@ specifications.
           T := T $\cup$ e-resolvents(c)    \# (ER)\\
           T := T $\cup$ e-factors(c)       \# (EF)\\
           T := T $\cup$ paramodulants(c,P) \# (SN), (SP)\\
+          T' := \{\}\\
           foreach p $\in$ T do\+\\
             \# Apply efficiently implemented subset of (RN),\\
             \# (RP), (NS), (PS), (CLC), (DR), (DD), (DE)\\
@@ -751,9 +786,10 @@ specifications.
             if p is trivial\+\\
               \# Delete/ignore p\-\\
             else\+\\
-               U := U $\cup$ cheap\_simplify(p, P)\-\\
+               T' := T' $\cup$ cheap\_simplify(p, P)\-\\
             fi\-\\
-          end\-\\
+          end\\
+          U := U $\cup$ T' \-\\
         fi\-\\
       end\\
       \# Failure: Initial U is satisfiable, P describes model
@@ -769,14 +805,15 @@ sketch of the quite straightforward proof procedure of E. The set of
 all clauses is split into two sets, a set \texttt{P} of
 \emph{processed} clauses and a set \texttt{U} of \emph{unprocessed}
 clauses. Initially, all input clauses are in in \texttt{U}, and
-\texttt{P} is empty. The algorithm selects a new clause (sometimes
+\texttt{P} is empty. In its normal mode of operation, at each
+iteration of the look the algorithm selects a new clause (sometimes
 called the \emph{given clause}\index{given clause}) from \texttt{U},
 simplifies it w.r.t. to \texttt{P}, then uses it to back-simplify the
 clauses in \texttt{P} in turn. It then performs equality factoring,
 equality resolution and superposition between the selected clause and
-the set of processed clauses. The generated clauses are added to the
-set of unprocessed clauses. The process stops when the empty clause is
-derived or no further inferences are possible.
+the set of processed clauses. The generated clauses are simplified and
+added to the set of unprocessed clauses. The process stops when the
+empty clause is derived or no further inferences are possible.
 
 The proof search is controlled by three major parameters: The term
 ordering (described in section~\ref{sec:options:orderings}), the
@@ -804,6 +841,24 @@ numerical rating to each clause.  Section~\ref{sec:options:heuristics}
 describes the user interface to this mechanism.
 
 
+\subsection{Propositional Reasoning}
+\label{sec:cdcl}
+
+As of E 2.1, and with a more refined implementation in E 2.2, the
+prover supports efficient propositional reasoning\index{propositional
+  reasoning} by integrating
+PicoSAT\index{PicoSAT}~\cite{Biere:JSBC-2008}. The prover periodically
+grounds all clauses in the proof state and encodes the set of ground
+clauses for the propositional solver. If the propositional solver
+finds a proof for unsatisfiability of the ground problem, Herbrand's
+theorem allow us to lift this to the first-order level. In the
+implementation, the prover extract the unsatisfiable core of the
+grounded clause set, retrieves the corresponding first-order clauses,
+and adds an suitable pseudo-inference to the first-order proof
+objects. A more detailed description is available
+in~\cite{Schulz:Vampire-2018}.
+
+See section~\ref{sec:cdclopt} for options controlling this feature.
 
 \chapter{Controlling the Proof Search}
 \label{sec:options}
@@ -833,8 +888,8 @@ an instance of a generic \emph{weight function}.
 
 Priority functions define a partition on the set of clauses.  A single
 clause evaluation consists of a priority (which is the first selection
-criteria) and an evaluation. Priorities are usually \emph{not} suitable
-to encode heuristical control knowledge, but rather are used to
+criteria) and an evaluation. Priorities are usually \emph{not}
+suitable to encode heuristic control knowledge, but rather are used to
 express certain elements of a search strategy, or to restrict the
 effect of heuristic evaluation functions to certain classes of
 clauses. It is quite trivial to add a new priority function to E, so
@@ -1044,6 +1099,8 @@ result in an extremely incomplete prover).
   symbol, and \texttt{fweight} is a non-negative integer. The extra
   weight assignments will overwrite the default weight for the listed
   function symbol.
+
+
 \end{sloppypar}
 
 \medskip
@@ -1055,6 +1112,15 @@ result in an extremely incomplete prover).
   both positive and negative values, and are used as once-off weight
   modifiers added to the weight of all clauses that contain the
   defined symbol.
+
+  \begin{example}
+    (see next section for more context)
+\begin{verbatim}
+  eprover -D "myfunw =
+     FunWeight(ConstPrio,2,1,1,1,1,f:2,g:5,j:3,a:0,b:0)" ...
+\end{verbatim}
+  \end{example}
+
 \end{sloppypar}
 
 
@@ -1063,7 +1129,7 @@ result in an extremely incomplete prover).
 
 A clause evaluation function is constructed by instantiating a generic
 weight function. It can either be specified directly, or specified and
-given a name for later reference at once:
+immediately given a name for later reference :
 
  \begin{verbatim}
 <eval-fun>          ::= <ident>         ||
@@ -1079,7 +1145,7 @@ possible to define the value of an identifier more than once, in which
 case later definitions take precedence to former ones.
 
 Clause evaluation functions can be be defined on the command line with
-the \texttt{-D} (\texttt--{define-weight-function}) option, followed
+the \texttt{-D} (\texttt{--define-weight-function}) option, followed
 by a \texttt{<eval-fun-def-list>}.
 
 \begin{example}
@@ -1107,7 +1173,8 @@ A heuristic defines how many selections are to be made according to
 one of several clause evaluation functions. Syntactically,
 
 \begin{verbatim}
-<heu-element>   ::= <int> '*' <eval-fun>
+<heu-element>   ::= <int> '*' <eval-fun>||
+                    <int> '.' <eval-fun>
 <heuristic>     ::= '(' <heu-element> (,<heu-element>)* ')' ||
                     <ident>
 <heuristic-def> ::= <ident> = <heuristic> ||
@@ -1115,11 +1182,16 @@ one of several clause evaluation functions. Syntactically,
 \end{verbatim}
 
 As above, a single identifier is only a valid heuristic if it has been
-defined in \texttt{<heuristic-def>} previously. A
+defined in \texttt{<heuristic-def>} previously (although a number of
+such named heuristics are predefined by the prover). A
 \texttt{<heuristic-def>} which degenerates to a simple heuristic
 defines a heuristic with name \texttt{Default} (which the prover will
 automatically choose if no other heuristic is selected with
-\texttt{-x} (\texttt{--expert-heuristic}).
+\texttt{-x} (\texttt{--expert-heuristic}). E allows both the
+multiplication operator (\texttt{*}) and a simple full stop to specify
+the weight given to a single evaluation function.\footnote{\texttt{*}
+  is the original syntax, but is hard to escape in some shells,
+  especially if parameter are handed through several shell scripts.}
 
 \begin{example}
   To continue the above example,
@@ -1229,7 +1301,7 @@ Options controlling the choice of term ordering:\\[1ex]
   favourite shell).\\
 \end{supertabular}
 
-\subsubsection{Precedence Generation Schemes}
+\subsection{Precedence Generation Schemes}
 
 Precedence generation schemes are based on syntactic features of the
 symbol and the input clause set, like symbol arity or number of
@@ -1266,7 +1338,7 @@ supported as argument to \texttt{--order-precedence-generation}:
 \end{description}
 
 
-\subsubsection{Weight Generation Schemes}
+\subsection{Weight Generation Schemes}
 
 Weight generation schemes are based on syntactic features of the
 symbol and the input clause set, or on the predefined
@@ -1333,6 +1405,46 @@ symbol and the input clause set, or on the predefined
   that the first maximal symbol is given weight 0.
 \item[\texttt{constant}:] Give the same arbitrary positive weight to
   all function symbols.
+\end{description}
+
+\subsection{Literal Comparison}
+\label{sec:options:litcmp}
+
+By default, literals are compared\index{literal!comparison} as
+multisets of terms, as described in~\cite{BG94}. However, E also
+supports other ways to identify maximal literals, both weaker and
+potentially stronger.
+
+The option \texttt{--restrict-literal-comparisons} makes all literals
+incomparable, i.e.\ all literals are potential inference literals
+(unless literal selection is activated -
+see~\ref{sec:options:strategies}. This will e.g.\ make the
+set-of-support strategy complete for the non-equational case. It may
+also make some proofs easier to find. On average, however, this can be
+expected to decrease performance.
+
+The option \texttt{--literal-comparison=<arg>} allow the user to
+select alternative literal comparison schemes. In particular, literals
+will be first compared by predicate symbol, and only then by full
+terms. This is a poor man's version of transfinite
+KBO~\cite{LW:LPAR-2007,KMV:CADE-2011}, applied to literals only, but
+also extended to LPO. The argument can currently be:
+
+\begin{description}
+\item[\texttt{None}:] This is equivalent to the older option
+  \texttt{--restrict-literal-comparisons} described above.
+\item[\texttt{Normal}:] This is the default, with literals being
+  compared as multi-sets of the two terms of the (in E always)
+  equational literal.
+\item[\texttt{TFOEqMax}:] This compares literals by predicate symbol
+  first, and only in the case of a tie by the multiset comparison of
+  the two terms. In E, literals are always encoded as equational, but
+  non-equational literals are marked accordingly. For
+  \texttt{TFOEqMax}, equational literals are always larger than
+  non-equational literals.
+\item[\texttt{TFOEqMin}:] See the previous option. The only difference
+  is that equational literals are always smaller than non-equational
+  literals.
 \end{description}
 
 
@@ -1402,6 +1514,41 @@ all of the currently implemented functions in detail. If you need
 information about the set of implemented functions, run
 \texttt{eprover -W none}. The individual functions are implemented and
 somewhat described in \texttt{E/HEURISTICS/che\_litselection.h}.
+
+
+\section{Controling Propositional Reasoning}
+\label{sec:cdclopt}
+
+E now integrates the CDCL SAT solver \index{PicoSAT} (see
+section~\ref{sec:cdcl}.  Support for SAT checking is, so far, only
+marginally integrated into the automatic mode, but can be controlled
+by the user via the following command line options.
+
+\begin{tabular}{lp{0.8\linewidth}}
+  \multicolumn{2}{l}{\texttt{--satcheck-proc-interval[=<arg>]}} \\
+  & Enable periodic SAT checking at the given interval of main loop
+    non-trivial processed clauses.\\
+  \multicolumn{2}{l}{\texttt{--satcheck-gen-interval[=<arg>]}} \\
+  & Enable periodic SAT checking whenever the total proof state size
+    increases by the given limit. \\
+  \multicolumn{2}{l}{\texttt{--satcheck-ttinsert-interval[=<arg>]}}\\
+  & Enable periodic SAT checking whenever the number of term tops insertions
+    matches the given limit (which grows exponentially).\\
+  \multicolumn{2}{l}{\texttt{--satcheck[=<arg>]}}\\
+  & Set the grounding strategy for periodic SAT checking. Note that to enable
+    SAT checking, it is also necessary to set the interval with one of the
+    previous two options. \\
+  \multicolumn{2}{l}{\texttt{--satcheck-decision-limit[=<arg>]}}\\
+  & Set the number of decisions allowed for each run of the SAT solver. If
+    the option is not given, the built-in value is 10000. Use -1 to allow
+    unlimited decision. \\
+  \multicolumn{2}{l}{\texttt{--satcheck-normalize-const}}\\
+  & Use the current normal form (as recorded in the termbank rewrite cache)
+    of the selected constant as the term for the grounding substitution.\\
+  \multicolumn{2}{l}{\texttt{--satcheck-normalize-unproc}}\\
+  & Enable re-simplification (heuristic re-revaluation) of unprocessed
+    clauses before grounding for SAT checking.\\
+\end{tabular}
 
 
 \section{The Watchlist Feature}
@@ -1551,7 +1698,7 @@ and also select a  matching output format.
 
 E originally used E-LOP, a dialect of the LOP\index{LOP} language
 designed for SETHEO\index{SETHEO}. At the moment, your best bet is to
-retrieve the LOP description from the E web site~\cite{E:WWW-04}
+retrieve the LOP description from the E web site~\cite{E:WWW-22}
 and/or check out the examples available from it.  LOP is very close to
 Prolog, and E can usually read many fully declarative Prolog files if
 they do not use arithmetic or rely on predefined symbols. Plain SETHEO
@@ -1618,6 +1765,55 @@ In either TPTP format, clauses and formulas with TPTP type
 \texttt{question} (the last two in TPTP-3 only) are considered goal
 clauses for the \texttt{--sos-uses-input-types} option.
 
+\section{Higher-order extension}
+
+As part of the Matryoshka project
+(\url{http://matryoshka.gforge.inria.fr/}) E has been extended to
+optionally support lambda-free higher-order logic (LFHOL) and full
+monomorphic higher-order logic. The option can be enabled at compile
+time by passing \texttt{--enable-ho} to the \texttt{configure} script.
+
+In this section we give a very short introduction to (LF)HOL syntax
+and semantics. Detailed description (which includes semantics) can be
+found in a paper by Bentkamp, Blanchette, Cruanes, and
+Waldmann~\cite{BBCW:IJCAR-2018}, available at
+\url{http://matryoshka.gforge.inria.fr/pubs/lfhosup_report.pdf}. The
+implementation is described
+in~\cite{VBCS:TACAS-2019,VBCS:LFHOReport-2018}.
+
+LFHOL extends FOL by allowing partial appliciation of function symbols
+as well as application of variables to other terms. Unlike other HOLs,
+there is no comprehension principle, and boolean formulae can only
+appear as atoms (not as arguments to other symbols). Quantification
+over booleans is not allowed. LFHOL is simply typed -- each type is
+either atomic or a function type.
+
+For E~2.3 and up, LFHOL formulas are expressed using a subset of TPTP
+THF syntax. From E~3.0, the prover supports full (monomorphic)
+higher-order logic. More precisely, E can parse and process a subset
+of THF syntax that is monomorphic, without the constants \texttt{!!}
+and \texttt{??}, and without anything else that will give you an error
+message. ;-)
+
+As an example, LFHOL is expressive enough to reason about higher-order
+combinators such as \textsf{map} (pointwise application of a function
+to a list) or \textsf{power} (iterative application of a function).
+
+The example problem \texttt{list.p} in the directory
+\texttt{EXAMPLE\_PROBLEMS/LFHOL} shows how LFHOL features can be used
+to succintly express problems that have more verbose encodings in FOL.
+
+To get a feeling for what is provable in LFHOL, consider the following
+example:
+
+$$  \exists h.\, \forall x \, y. \, h \, x \, y = \textsf{f}  \, y \, x $$
+
+In most HOLs, this formula is provable, and the witness is the
+function $\lambda x \, y. \, \textsf{f} \, y \, x$. In LFHOL, the
+function cannot be synthesized, so the proof can only be concluded if
+such a function is explicitly described in the axiomatization.  This
+proof problem is also provdied in \texttt{EXAMPLE\_PROBLEMS/LFHOL},
+both with and without the axiom providing the permuting function.
 
 
 \chapter{Output\ldots or how to interpret what you see}
@@ -1728,9 +1924,10 @@ should be fairly self-explaining.
 \section{Inference Protocols}
 \label{sec:output:lots}
 
-At output levels greater that 1, E prints certain inferences in
-PCL2\index{PCL} format\footnote{PCL2 is a proof output designed as a
-  successor to PCL~\cite{DS94a,DS94b,DS96a}.} or TPTP-3 output
+THIS FEATURE IS DEPREACIATED. SEE NEXT SECTION. At output levels
+greater that 1, E prints certain inferences in PCL2\index{PCL}
+format\footnote{PCL2 is a proof output designed as a successor to
+  PCL~\cite{DS94a,DS94b,DS96a}.} or TPTP-3 output
 format\index{TPTP!language}.  At level 2, it only prints generating
 inferences. At level 4, it prints all generating and modifying
 inferences, and at level 6 it also prints PCL/TPTP-3 steps that don't
@@ -1739,7 +1936,14 @@ operation of the inference engine.  This protocol is fairly readable
 and, from level 4 on can be used to check the proof with the utility
 \texttt{checkproof} provided with the distribution.
 
+Note that this feature has been replaced by the dynamic construction
+of proof objects, and is no longer actively maintained. As a result,
+strange things may happen, and newer inferences may not be supported
+at all. It's not (yet) been removed because some people still find it
+useful for debugging.
+
 \section{Proofs Objects}
+
 
 E~1.9 and later can internally record all necessary information for
 proof output. It makes use of the DISCOUNT loop property that only
@@ -1761,7 +1965,7 @@ detailed proof output described in the previous section, and proof
 objects can typically be processed with the same tools as full
 inference protocols.
 
-Proof-object generation and output are activated by the option
+Proof-object generation and output are activated by
 \texttt{--proof-object}.
 
 
@@ -1976,7 +2180,6 @@ Table~\ref{tab:opts}.
 
 
 
-
 \section{Grounding: \texttt{eground}}
 \index{eground|texttt}
 
@@ -1990,7 +2193,7 @@ problem, and tries to convert it into an equisatisfiable propositional
 problem. It does so by clausification and instantiation of the the
 clausal problem. The resulting propositional problem can than be
 handed to a propositional reasoner (e.g. Chaff~\cite{MMZZM:DAC-2001}
-or MiniSAT~\cite{ES:SAT-2004}). One pre-packaged system build on this
+or MiniSAT~\cite{ES:SAT-2003}). One pre-packaged system build on this
 principles is GrAnDe~\cite{SS:CADE-2002}.
 
 \texttt{Eground} uses a number of techniques to reduce the number of
@@ -2018,7 +2221,7 @@ terms, clauses and formulas with respect to that set of rewrite rules.
 The rule set can be specified as a set of positive unit clauses and/or
 formulas that clausify into unit clauses. Literals are taken as
 rewrite rules with the orientation they are specified in the input. In
-particular, no term ordering is applies, and neither termination nor
+particular, no term ordering is applied, and neither termination nor
 confluence are ensured or verified. The rewrite rules are applied
 exhaustively, but in an unspecified order. Subterms are normalized in
 strict leftmost/innermost manner. In particular, all subterms are
@@ -2075,18 +2278,18 @@ used on a multi-core machine with sufficient amounts of memory.
 \texttt{E\_ltb\_runner} relies on TPTP-3 include file syntax and
 semantics, and hence will only (and implicitly) work with the TPTP-3
 syntax. The main program runs several instances of \texttt{eprover} as
-sub-processes. Unless the executable is in the search path, the full
+sub-processes. Unless that executable is in the search path, the full
 path should be given as as the optional second argument to the
 program.
-
 
 A typical command line for starting \texttt{e\_ltb\_runner} is:
 
 \begin{verbatim}
-  e_ltb_runner <batchspec> [path_to_eprover path_to_epclextract]
+  e_ltb_runner <batchspec> [--output-dir=<dir>] [path_to_eprover]
 \end{verbatim}
 
-For interactive use, add the option \texttt{--interactive}.
+For interactive use, add the option \texttt{--interactive}, for
+multi-format support (see below) add \texttt{--variant27}.
 
 
 \subsection{Batch specification file}
@@ -2095,12 +2298,16 @@ For interactive use, add the option \texttt{--interactive}.
 The batch specification file format is defined for the \emph{CADE ATP
   System Competition} LTB division, and is typically updated every
 year. E tracks this development. The E~1.9 distribution implements
-support for the LTB format used in CASC-24/CASC0-25 and documented at
+support for the LTB format used in CASC-24/CASC-25 and documented at
 \url{http://www.cs.miami.edu/~tptp/CASC/24/Design.html#Problems},
 subsection \emph{Batch Specification Files}. It tries to maintain
 backwards-compatibility to for the LTB format used in CASC-J6 and
 documented at
-\url{http://www.cs.miami.edu/~tptp/CASC/J6/Design.html#Problems}.
+\url{http://www.cs.miami.edu/~tptp/CASC/J6/Design.html#Problems}. Later
+versions support later formats. In particular, E~2.4 adds support for
+the multi-format competition used in CASC-27 and described at
+\url{http://www.tptp.org/CASC/27/Design.html} with the option
+\texttt{--variants27}.
 
 A batch specification file consists of a number of defined comments,
 interleaved with parameter settings and \texttt{include} statements
@@ -2407,29 +2614,34 @@ The parameters have the following type and meaning:
 \begin{appendix}
   \chapter{Acknowledgements}
 
-  Many people have helped shape E with discussions and requests. They
-  are to numerous to be listed here, but outstanding contributors
-  include Robert Nieuwenhuis (who introduced me to literal selection),
-  Geoff Sutcliffe (who always pushes for one more feature - or ten),
-  Andrei Voronkov (for playing the game of \emph{The Tortoise and the
-    Hare} -- in both roles), and Joseph Urban, who is a profligate
-  user, proselytizer and occasional hacker.
+  \index{Acknowledgements} Many people have helped shape E with
+  discussions and requests. They are to numerous to be listed here,
+  but outstanding contributors include Robert Nieuwenhuis (who
+  introduced me to literal selection), Geoff Sutcliffe (who always
+  pushes for one more feature - or ten), Andrei Voronkov (for playing
+  the game of \emph{The Tortoise and the Hare} -- in both roles), and
+  Josef Urban, who is a profligate user, proselytizer and occasional
+  hacker.
 
   In addition to this moral support, Martin M\"ohrmann has done some
   cleanup and optimization of the code, Simon Cruanes has implemented
-  the extension to many-sorted logic, and Nick Sultana has overhauled
-  the manual, fixing many of my errors and thus making space for new
-  ones.
+  the extension to many-sorted logic, and Petar Vukmirovic has added
+  support for higher order logic and other improvements.
+
+  Nik Sultana has overhauled the manual, fixing many of my errors and
+  thus making space for new ones.
 
   \chapter{License}
 
-  The standard distribution of E is free software. You can use, modify
-  and copy it under the terms of the GNU General Public License
-  (version 2.0 or later) or the GNU Lesser General Public License
-  (version 2.1 or later). You may also have bought a commercial
-  version of E from Safelogic A.B. in Gothenburg, Sweden. In this
-  case, you are bound by whatever license you agreed to. If you are in
-  doubt about which version of E you have, run \texttt{eprover -V} or
+  \index{License} The standard distribution of E is free software. You
+  can use, modify and copy it under the terms of the GNU General
+  Public License (version 2.0 or later) or the GNU Lesser General
+  Public License (version 2.1 or later). You may also have bought a
+  proprietary version of E from Safelogic A.B. in Gothenburg,
+  Sweden. In this case, you are bound by whatever license you agreed
+  to. Also, your version of E is severely outdated, and you should
+  probably update to the current free version. If you are in doubt
+  about which version of E you have, run \texttt{eprover -V} or
   \texttt{eprover -h}\index{GPL}\index{GNU General Public
     License}\index{LGPL}\index{GNU Lesser General Public License}.
 
@@ -2446,6 +2658,14 @@ L.~Bachmair.
 \newblock {Personal communication at CADE-15, Lindau}.
 \newblock Unpublished, 1998.
 
+\bibitem[BBCW18]{BBCW:IJCAR-2018}
+Alexander Bentkamp, Jasmin~Christian Blanchette, Simon Cruanes, and Uwe
+  Waldmann.
+\newblock Superposition for lambda-free higher-order logic.
+\newblock In Didier Galmiche, Stephan Schulz, and Roberto Sebastiani, editors,
+  {\em Proc.\ of the 9th IJCAR, Oxford}, volume 10900 of {\em LNAI}, pages
+  28--46. Springer, 2018.
+
 \bibitem[BDP89]{BDP89}
 L.~Bachmair, N.~Dershowitz, and D.A. Plaisted.
 \newblock {Completion Without Failure}.
@@ -2453,10 +2673,16 @@ L.~Bachmair, N.~Dershowitz, and D.A. Plaisted.
   Algebraic Structures}, volume~2, pages 1--30. Academic Press, 1989.
 
 \bibitem[BG94]{BG94}
-L.~Bachmair and H.~Ganzinger.
+Leo Bachmair and Harald Ganzinger.
 \newblock {Rewrite-Based Equational Theorem Proving with Selection and
   Simplification}.
 \newblock {\em Journal of Logic and Computation}, 3(4):217--247, 1994.
+
+\bibitem[Bie08]{Biere:JSBC-2008}
+Armin Biere.
+\newblock {PicoSAT essentials}.
+\newblock {\em Journal on Satisfiability, Boolean Modeling and Computation},
+  4:75--97, 2008.
 
 \bibitem[CL73]{CL73}
 C.~Chang and R.C. Lee.
@@ -2476,13 +2702,13 @@ J.~Denzinger, M.~Kronenburg, and S.~Schulz.
 \newblock Special Issue on the CADE 13 ATP System Competition.
 
 \bibitem[DS94a]{DS94a}
-J.~Denzinger and S.~Schulz.
+J{\"o}rg Denzinger and Stephan Schulz.
 \newblock {Analysis and Representation of Equational Proofs Generated by a
   Distributed Completion Based Proof System}.
 \newblock Seki-Report SR-94-05, Universit{\"a}t Kai\-sers\-lau\-tern, 1994.
 
 \bibitem[DS94b]{DS94b}
-J.~Denzinger and S.~Schulz.
+J{\"o}rg Denzinger and Stephan Schulz.
 \newblock {Recording, Analyzing and Presenting Distributed Deduction
   Processes}.
 \newblock In H.~Hong, editor, {\em Proc.\ 1st PASCO, Hagenberg/Linz}, volume~5
@@ -2490,18 +2716,18 @@ J.~Denzinger and S.~Schulz.
   World Scientific Publishing.
 
 \bibitem[DS96]{DS96a}
-J.~Denzinger and S.~Schulz.
+J{\"o}rg Denzinger and Stephan Schulz.
 \newblock {Recording and Analysing Knowledge-Based Distributed Deduction
   Processes}.
 \newblock {\em Journal of Symbolic Computation}, 21(4/5):523--541, 1996.
 
-\bibitem[ES04]{ES:SAT-2004}
+\bibitem[ES03]{ES:SAT-2003}
 Niklas E{\'e}n and Niklas S{\"o}rensson.
 \newblock {An extensible SAT-solver}.
 \newblock In Enrico Giunchiglia and Armando Tacchella, editors, {\em Proc.\ of
-  the Sixth International Conference onTheory and Applications of
+  the Sixth International Conference on Theory and Applications of
   Satisfiability Testing}, volume 2919 of {\em LNCS}, pages 502--518. Springer,
-  2004.
+  2003.
 
 \bibitem[HBF96]{BHF96}
 Th. Hillenbrand, A.~Buch, and R.~Fettig.
@@ -2520,8 +2746,28 @@ Th. Hillenbrand, A.~Jaeger, and B.~L{\"o}chner.
 Kry\v{s}tof Hoder and Andrei Voronkov.
 \newblock {Sine Qua Non for Large Theory Reasoning}.
 \newblock In Nikolaj Bj{\o}rner and Viorica Sofronie-Stokkermans, editors, {\em
-  Proc.\ of the 23rd CADE, Wroclav}, volume 6803 of {\em LNAI}, pages 299--314.
-  Springer, 2011.
+  Proc.\ of the 23rd CADE, Wroclav, Poland}, volume 6803 of {\em LNAI}, pages
+  299--314. Springer, 2011.
+
+\bibitem[KMV11]{KMV:CADE-2011}
+Laura Kov{\'a}cs, Georg Moser, and Andrei Voronkov.
+\newblock {On Transfinite Knuth-Bendix Orders}.
+\newblock In Nikolaj Bj{\o}rner and Viorica Sofronie-Stokkermans, editors, {\em
+  Proc.\ of the 23rd CADE, Wroclav, Poland}, volume 6803 of {\em LNAI}, pages
+  384--399. Springer, 2011.
+
+\bibitem[KV13]{KV:CAV-2013}
+Laura Kov{\'a}cs and Andrei Voronkov.
+\newblock First-order theorem proving and {Vampire}.
+\newblock In Natasha Sharygina and Helmut Veith, editors, {\em Proc.\ of the
+  25th CAV}, volume 8044 of {\em LNCS}, pages 1--35. Springer, 2013.
+
+\bibitem[LW07]{LW:LPAR-2007}
+Michel Ludwig and Uwe Waldmann.
+\newblock {An Extension of the Knuth-Bendix Ordering with LPO-Like Properties}.
+\newblock In Nachum Dershowitz and Andei Voronkov, editors, {\em Proc.\ of the
+  14th LPAR, Yerevan, Armenia}, volume 4790 of {\em LNCS}, pages 348–--362.
+  Springer, 2007.
 
 \bibitem[McC94]{Mc94}
 W.W. McCune.
@@ -2568,7 +2814,7 @@ A.~Riazanov and A.~Voronkov.
   2001.
 
 \bibitem[RV02]{RV:AICOM-2002}
-A.~Riazanov and A.~Voronkov.
+Alexandre Riazanov and Andrei Voronkov.
 \newblock {The Design and Implementation of VAMPIRE}.
 \newblock {\em Journal of AI Communications}, 15(2/3):91--110, 2002.
 
@@ -2581,7 +2827,7 @@ S.~Schulz.
   Universit{\"a}t M{\"u}nchen.
 
 \bibitem[Sch01]{Schulz:KI-2001}
-S.~Schulz.
+Stephan Schulz.
 \newblock {Learning Search Control Knowledge for Equational Theorem Proving}.
 \newblock In F.~Baader, G.~Brewka, and T.~Eiter, editors, {\em Proc.\ of the
   Joint German/Austrian Conference on Artificial Intelligence (KI-2001)},
@@ -2595,16 +2841,9 @@ S.~Schulz.
   Pensacola}, pages 72--76. AAAI Press, 2002.
 
 \bibitem[Sch02b]{Schulz:AICOM-2002}
-S.~Schulz.
+Stephan Schulz.
 \newblock {E -- A Brainiac Theorem Prover}.
 \newblock {\em Journal of AI Communications}, 15(2/3):111--126, 2002.
-
-\bibitem[Sch04]{Schulz:IJCAR-2004}
-S.~Schulz.
-\newblock {System Description: E~0.81}.
-\newblock In D.~Basin and M.~Rusinowitch, editors, {\em Proc.\ of the 2nd
-  IJCAR, Cork, Ireland}, volume 3097 of {\em LNAI}, pages 223--228. Springer,
-  2004.
 
 \bibitem[Sch13]{Schulz:LPAR-2013}
 Stephan Schulz.
@@ -2613,10 +2852,24 @@ Stephan Schulz.
   Proc.\ of the 19th LPAR, Stellenbosch}, volume 8312 of {\em LNCS}, pages
   735--743. Springer, 2013.
 
-\bibitem[Sch16]{E:WWW-04}
+\bibitem[Sch18]{Schulz:Vampire-2018}
+Stephan Schulz.
+\newblock Light-weight integration of {SAT} solving into first-order reasoners
+  -- first experiments.
+\newblock In Laura Kov{\'a}cs and Andrei Voronkov, editors, {\em Vampire 2017.
+  Proceedings of the 4th Vampire Workshop}, volume~53 of {\em EPiC Series in
+  Computing}, pages 9--19. EasyChair, 2018.
+
+\bibitem[Sch22]{E:WWW-22}
 S.~Schulz.
 \newblock {The E Web Site}.
-\newblock \url{http://www.eprover.org}, 2004--2016.
+\newblock \url{https://www.eprover.org}, 2022.
+
+\bibitem[SCV19]{SCV:CADE-2019}
+Stephan Schulz, Simon Cruanes, and Petar Vukmirovi{\'c}.
+\newblock Faster, higher, stronger: {E} 2.3.
+\newblock In Pascal Fontaine, editor, {\em Proc.\ of the 27th CADE, Natal,
+  Brasil}, number 11716 in LNAI, pages 495--507. Springer, 2019.
 
 \bibitem[SS02]{SS:CADE-2002}
 S.~Schulz and G.~Sutcliffe.
@@ -2656,6 +2909,36 @@ T.~Tammet.
 \newblock {Gandalf}.
 \newblock {\em Journal of Automated Reasoning}, 18(2):199--204, 1997.
 \newblock Special Issue on the CADE 13 ATP System Competition.
+
+\bibitem[VBCS18]{VBCS:LFHOReport-2018}
+Petar Vukmirovi{\'c}, Jasmin~Christian Blanchette, Simon Cruanes, and Stephan
+  Schulz.
+\newblock Extending a brainiac prover to lambda-free higher-order logic -
+  report version.
+\newblock Technical report, Matryoshka Project, 2018.
+
+\bibitem[VBCS19]{VBCS:TACAS-2019}
+Petar Vukmirovi{\'c}, Jasmin~Christian Blanchette, Simon Cruanes, and Stephan
+  Schulz.
+\newblock Extending a brainiac prover to lambda-free higher-order logic.
+\newblock In Tom{\'a}{\u s} Vojnar and Lijun Zhang, editors, {\em Proc.\ 25th
+  Conference on Tools and Algorithms for the Construction and Analysis of
+  Systems (TACAS'19)}, number 11427 in LNCS, pages 192--210. Springer, 2019.
+
+\bibitem[VBCS21]{VBCS:STTT-2021}
+Petar Vukmirovi{\'c}, Jasmin~Christian Blanchette, Simon Cruanes, and Stephan
+  Schulz.
+\newblock {Extending a Brainiac Prover to Lambda-free Higher-Order Logic}.
+\newblock {\em International Journal on Software Tools for Technology
+  Transfer}, August 2021.
+
+\bibitem[VBS23]{VBS:TACAS-2023}
+Petar Vukmirovi{\'c}, Jasmin~Christian Blanchette, and Stephan Schulz.
+\newblock Extending a high-performance prover to higher-order logic.
+\newblock In Natasha Sharygina and Sriram Sankaranarayanan, editors, {\em
+  Proc.\ 29th Conference on Tools and Algorithms for the Construction and
+  Analysis of Systems (TACAS'23), Paris, France}, number 13994(2) in LNCS,
+  pages 111--132. Springer, 2023.
 
 \bibitem[WAB{\etalchar{+}}99]{WABCEKTT:CADE-99}
 C.~Weidenbach, B.~Afshordel, U.~Brahm, C.~Cohrs, T.~Engel, G.~Jung, E.~Keen,

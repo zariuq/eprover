@@ -8,7 +8,7 @@
 
   Most of the user-level functionality for unshared terms.
 
-  Copyright 1998-2017 by the author.
+  Copyright 1998-2021 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
@@ -23,7 +23,10 @@
 #include "cte_termfunc.h"
 #include "cte_typecheck.h"
 #include "clb_plocalstacks.h"
-
+#include <cte_termpos.h>
+#include <ccl_tformulae.h>
+#include <cte_lambda.h>
+#include <cte_pattern_match_mgu.h>
 
 /*---------------------------------------------------------------------*/
 /*                        Global Variables                             */
@@ -35,7 +38,7 @@ bool      TermPrintTypes = false;
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
-
+void do_fool_print(FILE* out, Sig_p sig, TFormula_p form, int depth);
 
 /*---------------------------------------------------------------------*/
 /*                         Internal Functions                          */
@@ -99,31 +102,26 @@ static Term_p parse_cons_list(Scanner_p in, Sig_p sig, VarBank_p vars)
 
    AcceptInpTok(in, OpenSquare);
 
-   handle = TermDefaultCellAlloc();
-
+   handle = TermDefaultCellArityAlloc(2);
    current = handle;
 
    if(!TestInpTok(in, CloseSquare))
    {
 
       current->f_code = SIG_CONS_CODE;
-      current->arity = 2;
-      current->sort = SigDefaultSort(sig);
-      current->args = TermArgArrayAlloc(2);
+      current->type = SigDefaultSort(sig);
       current->args[0] = TermParse(in, sig, vars);
-      current->args[1] = TermDefaultCellAlloc();
+      current->args[1] = TermDefaultCellArityAlloc(2);
       current = current->args[1];
 
       while(TestInpTok(in, Comma))
       {
          NextToken(in);
          current->f_code = SIG_CONS_CODE;
-         current->arity = 2;
-         current->sort = SigDefaultSort(sig);
-         current->args = TermArgArrayAlloc(2);
+         current->type = SigDefaultSort(sig);
          current->args[0] = TermParse(in, sig, vars);
          TermCellDelProp(current->args[0], TPTopPos);
-         current->args[1] = TermDefaultCellAlloc();
+         current->args[1] = TermDefaultCellArityAlloc(2);
          current = current->args[1];
       }
    }
@@ -153,6 +151,7 @@ static Term_p term_check_consistency_rek(Term_p term, PTree_p *branch,
    int      i;
    Term_p   res = NULL;
 
+   const int limit = DEREF_LIMIT(term, deref);
    term = TermDeref(term, &deref);
    putc('.', stdout);
 
@@ -162,13 +161,467 @@ static Term_p term_check_consistency_rek(Term_p term, PTree_p *branch,
    }
    for(i=0; i<term->arity; i++)
    {
-      if((res = term_check_consistency_rek(term->args[i], branch, deref)))
+      if((res = term_check_consistency_rek(term->args[i], branch,
+                                           CONVERT_DEREF(i, limit, deref))))
       {
          break;
       }
    }
    PTreeDeleteEntry(branch, term);
    return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: discard_last()
+//
+//   Returns the term where the last argument is left out.
+//   Assumes that there is at least one argument!
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Term_p discard_last(Term_p term)
+{
+   assert(ARG_NUM(term));
+   return TermCreatePrefix(term, ARG_NUM(term)-1);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: create_var_renaming_de_bruin()
+//
+// Traverse a term and create alpha-normalizing variable renaming.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+NumTree_p create_var_renaming_de_bruin(VarBank_p vars, Term_p term)
+{
+   int i;
+   NumTree_p node;
+   NumTree_p root;
+   PStack_p open;
+   long fresh_var_code;
+
+   open = PStackAlloc();
+   fresh_var_code = -2;
+   root = NULL;
+
+   PStackPushP(open, term);
+   while(!PStackEmpty(open))
+   {
+      term = PStackPopP(open);
+      if(TermIsFreeVar(term))
+      {
+         if (!NumTreeFind(&root, term->f_code)) {
+            node = NumTreeCellAllocEmpty();
+            node->key = term->f_code;
+            node->val1.p_val = VarBankVarAssertAlloc(vars, fresh_var_code, term->type);
+            //node->val1.p_val = VarBankVarAssertAlloc(vars, fresh_var_code, STIndividuals);
+            fresh_var_code -= 2;
+
+            NumTreeInsert(&root, node);
+         }
+      }
+      else
+      {
+         for(i=0; i<term->arity; i++)
+         {
+            PStackPushP(open, term->args[term->arity-1-i]);
+         }
+      }
+   }
+   PStackFree(open);
+
+   return root;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: print_let()
+//
+//    Prints let term
+//
+// Global Variables: TermPrintLists
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+void print_let(FILE* out, Term_p term, Sig_p sig, DerefType deref)
+{
+   fputs("$let(", out);
+   long n_decls = term->arity - 1;
+
+   if(n_decls > 1)
+   {
+      fputs("[", out);
+   }
+   for(int i=0; i<n_decls; i++)
+   {
+      assert(term->args[i]->f_code == sig->eqn_code);
+      FunCode id = term->args[i]->args[0]->f_code;
+      fputs(SigFindName(sig, id), out);
+      fputs( " : ", out);
+      TypePrintTSTP(out, sig->type_bank, SigGetType(sig, id));
+      if(i!=n_decls-1)
+      {
+         fputs( ", ", out);
+      }
+   }
+
+   if(n_decls > 1)
+   {
+      fputs("]", out);
+   }
+   fputs(", ", out);
+
+   if(n_decls > 1)
+   {
+      fputs("[", out);
+   }
+   for(int i=0; i<n_decls; i++)
+   {
+      TermPrintFO(out, term->args[i]->args[0], sig, deref);
+      fputs(" := ", out);
+      TermPrintFO(out, term->args[i]->args[1], sig, deref);
+      if(i!=n_decls-1)
+      {
+         fputs( ", ", out);
+      }
+   }
+   if(n_decls > 1)
+   {
+      fputs("]", out);
+   }
+
+   fputs(", ", out);
+   TermPrintFO(out, term->args[n_decls], sig, deref);
+   fputs(")", out);
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: do_is_db_closed()
+//
+//    Does the actual closeness check.
+//
+// Global Variables: TermPrintLists
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+bool do_is_db_closed(Term_p t,  long depth)
+{
+   if(!TermHasDBSubterm(t))
+   {
+      return true;
+   }
+   if(TermIsDBVar(t))
+   {
+      return t->f_code < depth;
+   }
+   if(TermIsLambda(t))
+   {
+      return do_is_db_closed(t->args[1], depth+1);
+   }
+   else
+   {
+      bool closed = true;
+      for(long i=0; closed && i<t->arity; i++)
+      {
+         closed = closed && do_is_db_closed(t->args[i], depth);
+      }
+      return closed;
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: do_ho_print()
+//
+//    Inner function
+//
+// Global Variables:
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void do_ho_print(FILE* out, TFormula_p term, Sig_p sig, DerefType deref, int depth)
+{
+   if (problemType == PROBLEM_FO)
+   {
+      TermPrintFO(out, term, sig, deref);
+      return;
+   }
+
+   assert(term);
+   assert(sig||TermIsFreeVar(term));
+
+   const int limit = DEREF_LIMIT(term, deref);
+   term = TermDeref(term, &deref);
+
+   if((!TermIsAnyVar(term) &&
+       !(TFormulaIsQuantified(sig, term) && term->arity == 1) &&
+      ((SigIsLogicalSymbol(sig, term->f_code) && TypeIsBool(term->type)) ||
+      TermIsLambda(term)) &&
+      term->f_code != SIG_TRUE_CODE &&
+      term->f_code != SIG_FALSE_CODE))
+   {
+      do_fool_print(out, sig, term, depth);
+      return;
+   }
+   if(term->f_code == SIG_ITE_CODE)
+   {
+      assert(term->arity==3);
+      fprintf(out, "$ite(");
+      do_ho_print(out, term->args[0], sig, deref, depth);
+      fprintf(out, ", ");
+      do_ho_print(out, term->args[1], sig, deref, depth);
+      fprintf(out, ", ");
+      do_ho_print(out, term->args[2], sig, deref, depth);
+      fprintf(out, ")");
+      return;
+   }
+
+   if(TermIsDBVar(term))
+   {
+      fprintf(out, "Z%d", depth - (int)term->f_code - 1);
+   }
+   else if(!TermIsTopLevelAnyVar(term))
+   {
+      if(TermIsPhonyApp(term))
+      {
+         if(TermIsLambda(term->args[0]))
+         {
+            fputs("( ", out);
+         }
+         do_ho_print(out, term->args[0], sig, deref, depth);
+         if(TermIsLambda(term->args[0]))
+         {
+            fputs(" )", out);
+         }
+      }
+      else
+      {
+         fputs(SigFindName(sig, term->f_code), out);
+      }
+   }
+   else
+   {
+      Term_p var = TermIsAnyVar(term) ? term : term->args[0];
+      if (TermIsFreeVar(var))
+      {
+         VarPrint(out, var->f_code);
+      }
+      else
+      {
+         fprintf(out, "Z%d", depth - (int)var->f_code - 1);
+      }
+
+   }
+
+   for(int i = TermIsPhonyApp(term) ? 1 : 0; i < term->arity; ++i)
+   {
+      fputs(" @ ", out);
+      DerefType c_deref = CONVERT_DEREF(i, limit, deref);
+      if(term->args[i]->arity ||
+         (c_deref != DEREF_NEVER &&
+          term->args[i]->binding && term->args[i]->binding->arity))
+      {
+         fputs("(", out);
+         if(TypeIsBool(term->args[i]->type))
+         {
+            do_fool_print(out, sig, term->args[i], depth);
+         }
+         else
+         {
+            do_ho_print(out, term->args[i], sig, c_deref, depth);
+         }
+         fputs(")", out);
+      }
+      else
+      {
+         do_ho_print(out, term->args[i], sig, c_deref, depth);
+      }
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: do_fool_print()
+//
+//    Inner function
+//
+// Global Variables:
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+void do_fool_print(FILE* out, Sig_p sig, TFormula_p form, int depth)
+{
+   assert(form);
+
+   if(TermIsDBVar(form))
+   {
+      fprintf(out, "Z%d", depth - (int)form->f_code - 1);
+   }
+   else if((form->f_code == sig->eqn_code || form->f_code == sig->neqn_code)
+           && TypeIsBool(form->type))
+   {
+      if(form->args[1]->f_code == SIG_TRUE_CODE)
+      {
+         if(form->f_code == sig->neqn_code)
+         {
+           fputs("~", out);
+         }
+         PRINT_HO_PAREN(out, '(');
+         do_ho_print(out, form->args[0], sig, DEREF_NEVER, depth);
+         PRINT_HO_PAREN(out, ')');
+      }
+      else
+      {
+         PRINT_HO_PAREN(out, '(');
+         PRINT_HO_PAREN(out, '(');
+         do_ho_print(out, form->args[0], sig, DEREF_NEVER, depth);
+         PRINT_HO_PAREN(out, ')');
+         if(form->f_code == sig->neqn_code)
+         {
+            fputc('!', out);
+         }
+         fputc('=', out);
+         PRINT_HO_PAREN(out, '(');
+         do_ho_print(out, form->args[1], sig, DEREF_NEVER, depth);
+         PRINT_HO_PAREN(out, ')');
+         PRINT_HO_PAREN(out, ')');
+      }
+
+   }
+   else if((form->f_code == sig->qex_code || form->f_code == sig->qall_code ||
+           TermIsLambda(form)) && form->arity == 2)
+   {
+      FunCode quantifier = form->f_code;
+      if(form->f_code == sig->qex_code)
+      {
+         fputs("?[", out);
+      }
+      else if (form->f_code == sig->qall_code)
+      {
+         fputs("![", out);
+      }
+      else
+      {
+         fputs("^[", out);
+      }
+
+      if(form->f_code == SIG_DB_LAMBDA_CODE)
+      {
+         fprintf(out, "Z%d", depth);
+         //fprintf(out, "/* %ld */", form->args[1]->f_code);
+         depth++;
+      }
+      else
+      {
+         do_ho_print(out, form->args[0], sig, DEREF_NEVER, depth);
+      }
+
+      if(problemType == PROBLEM_HO || !TypeIsIndividual(form->args[0]->type))
+      {
+         fputs(":", out);
+         TypePrintTSTP(out, sig->type_bank, form->args[0]->type);
+      }
+      while(form->args[1]->f_code == quantifier)
+      {
+         form = form->args[1];
+         fputs(", ", out);
+         if(form->f_code == SIG_DB_LAMBDA_CODE)
+         {
+            fprintf(out, "Z%d", depth);
+            depth++;
+         }
+         else
+         {
+            do_ho_print(out, form->args[0], sig, DEREF_NEVER, depth);
+         }
+         if(problemType == PROBLEM_HO || !TypeIsIndividual(form->args[0]->type))
+         {
+            fputs(":", out);
+            TypePrintTSTP(out, sig->type_bank, form->args[0]->type);
+         }
+      }
+      fputs("]:(", out);
+      do_fool_print(out, sig, form->args[1], depth);
+      fputs(")", out);
+   }
+   else if(form->f_code == sig->not_code)
+   {
+      assert(form->f_code == sig->not_code);
+      fputs("~(", out);
+      do_fool_print(out, sig, form->args[0], depth);
+      fputs(")", out);
+   }
+   else
+   {
+      char* oprep = "XXX";
+      // does not print or chain now
+      if(!TermIsFreeVar(form) && SigQueryFuncProp(sig, form->f_code, FPFOFOp) && form->arity == 2)
+      {
+         fputs("(", out);
+         PRINT_HO_PAREN(out, '(');
+         do_fool_print(out, sig, form->args[0], depth);
+         PRINT_HO_PAREN(out, ')');
+
+         if(form->f_code == sig->and_code)
+         {
+            oprep = "&";
+         }
+         else if(form->f_code == sig->or_code)
+         {
+            oprep = "|";
+         }
+         else if(form->f_code == sig->impl_code)
+         {
+            oprep = "=>";
+         }
+         else if(form->f_code == sig->equiv_code)
+         {
+            oprep = "<=>";
+         }
+         else if(form->f_code == sig->nand_code)
+         {
+            oprep = "~&";
+         }
+         else if(form->f_code == sig->nor_code)
+         {
+         oprep = "~|";
+         }
+         else if(form->f_code == sig->bimpl_code)
+         {
+            oprep = "<=";
+         }
+         else if(form->f_code == sig->xor_code)
+         {
+            oprep = "<~>";
+         }
+         fputs(oprep, out);
+         PRINT_HO_PAREN(out, '(');
+         do_fool_print(out, sig, form->args[1], depth);
+         PRINT_HO_PAREN(out, ')');
+         fputs(")", out);
+      }
+      else
+      {
+         do_ho_print(out, form, sig, DEREF_NEVER, depth);
+      }
+   }
 }
 
 /*---------------------------------------------------------------------*/
@@ -191,7 +644,6 @@ static Term_p term_check_consistency_rek(Term_p term, PTree_p *branch,
 void VarPrint(FILE* out, FunCode var)
 {
    char id;
-
    assert(var<0);
 
    id = 'X';
@@ -205,40 +657,37 @@ void VarPrint(FILE* out, FunCode var)
 
 /*-----------------------------------------------------------------------
 //
-// Function: TermPrint()
+// Function: TermPrintFO()
 //
-//   Print a term to the given stream.
+//   Print a FO term to the given stream.
 //
 // Global Variables: TermPrintLists
 //
 // Side Effects    : Output
 //
 /----------------------------------------------------------------------*/
-
-void TermPrint(FILE* out, Term_p term, Sig_p sig, DerefType deref)
+void TermPrintFO(FILE* out, Term_p term, Sig_p sig, DerefType deref)
 {
    assert(term);
-   assert(sig||TermIsVar(term));
+   assert(sig||TermIsFreeVar(term));
+   // no need to change derefs here -- FOL
 
    term = TermDeref(term, &deref);
 
-#ifdef NEVER_DEFINED
-   if(TermCellQueryProp(term, TPRestricted))
+   if(term->f_code == SIG_LET_CODE)
    {
-      fprintf(out, "*");
+      print_let(out, term, sig, deref);
+      return;
    }
-   if(TermCellQueryProp(term, TPIsRewritten))
+   if(!TermIsFreeVar(term) &&
+      SigIsLogicalSymbol(sig, term->f_code) &&
+      term->f_code != SIG_TRUE_CODE &&
+      term->f_code != SIG_FALSE_CODE)
    {
-      if(TermIsTopRewritten(term))
-      {
-         fprintf(out, "=");
-      }
-      else
-      {
-         fprintf(out, "+");
-      }
+      TermFOOLPrint(out, sig, term);
+      return;
    }
-#endif
+
    if(SigSupportLists && TermPrintLists &&
       ((term->f_code == SIG_NIL_CODE)||
        (term->f_code == SIG_CONS_CODE)))
@@ -247,13 +696,14 @@ void TermPrint(FILE* out, Term_p term, Sig_p sig, DerefType deref)
    }
    else
    {
-      if(TermIsVar(term))
+      if(TermIsFreeVar(term))
       {
          VarPrint(out, term->f_code);
       }
       else
       {
          fputs(SigFindName(sig, term->f_code), out);
+         // fprintf(out, "(%ld)", term->f_code);
          if(!TermIsConst(term))
          {
             assert(term->args);
@@ -265,9 +715,98 @@ void TermPrint(FILE* out, Term_p term, Sig_p sig, DerefType deref)
    if(TermPrintTypes)
    {
       fputc(':', out);
-      SortPrintTSTP(out, sig->sort_table, term->sort);
+      TypePrintTSTP(out, sig->type_bank, term->type);
    }
 }
+
+
+#define PRINT_AT
+
+#ifdef ENABLE_LFHO
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrintHO()
+//
+//   Print a HO term to the given stream. If PRINT_AT is defined
+//   terms will be delimited by @, otherwise " ".
+//
+// Global Variables: TermPrintLists
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermPrintHO(FILE* out, Term_p term, Sig_p sig, DerefType deref)
+{
+   do_ho_print(out, term, sig, deref, 0);
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrintDbgHO()
+//
+//   Prints the term as is, with no pretty printing of interpreted
+//   symbols.
+//
+// Global Variables: TermPrintLists
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermPrintDbgHO(FILE* out, Term_p term, Sig_p sig, DerefType deref)
+{
+   assert(term);
+   assert(sig||TermIsFreeVar(term));
+
+   const int limit = DEREF_LIMIT(term, deref);
+   term = TermDeref(term, &deref);
+
+   if(TermIsDBVar(term))
+   {
+      // assert(term->arity == 0);
+      fprintf(out, "db(%ld)", term->f_code);
+   }
+   else if(!TermIsFreeVar(term))
+   {
+      fputs(SigFindName(sig, term->f_code), out);
+   }
+   else
+   {
+      VarPrint(out, (TermIsFreeVar(term) ? term : term->args[0])->f_code);
+      // fputs(" : ", out);
+      // TypePrintTSTP(stderr, sig->type_bank, (TermIsFreeVar(term) ? term : term->args[0])->type);
+   }
+
+
+   for(int i = 0; i < term->arity; ++i)
+   {
+#ifdef PRINT_AT
+      fputs(" @ ", out);
+#else
+      fputs(" ", out);
+#endif
+      DerefType c_deref = CONVERT_DEREF(i, limit, deref);
+      if(term->args[i]->arity ||
+         (c_deref != DEREF_NEVER &&
+          term->args[i]->binding &&
+          term->args[i]->binding->arity))
+      {
+         fputs("(", out);
+         TermPrintDbgHO(out, term->args[i], sig, c_deref);
+         fputs(")", out);
+      }
+      else
+      {
+         TermPrintDbgHO(out, term->args[i], sig, c_deref);
+      }
+   }
+}
+
+#endif
+
 
 
 /*--------------------------------------------------------------------
@@ -291,16 +830,231 @@ void TermPrintArgList(FILE* out, Term_p *args, int arity, Sig_p sig,
    assert(arity>=1);
    putc('(', out);
 
-   TermPrint(out, args[0], sig, deref);
+   TermPrintFO(out, args[0], sig, deref);
 
    for(i=1; i<arity; i++)
    {
       putc(',', out);
       /* putc(' ', out); */
-      TermPrint(out, args[i], sig, deref);
+      TermPrintFO(out, args[i], sig, deref);
    }
    putc(')', out);
 }
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrintSimple()
+//
+//   Print a FO term without giving any special semantics to
+//   symbols -- basically prints the serialized syntax tree.
+//
+// Global Variables:
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermPrintSimple(FILE* out, Term_p term, Sig_p sig)
+{
+   assert(term);
+   assert(sig||TermIsAnyVar(term));
+   // no need to change derefs here -- FOL
+
+   if(TermIsFreeVar(term))
+   {
+      VarPrint(out, term->f_code);
+   }
+   else
+   {
+      fputs(SigFindName(sig, term->f_code), out);
+      if(!TermIsConst(term))
+      {
+         assert(term->args);
+         int i;
+
+         assert(term->arity>=1);
+         putc('(', out);
+
+         TermPrintSimple(out, term->args[0], sig);
+
+         for(i=1; i<term->arity; i++)
+         {
+            putc(',', out);
+            /* putc(' ', out); */
+            TermPrintSimple(out, term->args[i], sig);
+         }
+         putc(')', out);
+      }
+   }
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrintSExpr()
+//
+//   Prints the (uninstantiated) term as an s-expression,
+//   with symbols/formula as naked ans possible.
+//
+// Global Variables: TermPrintLists
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermPrintSExpr(FILE* out, Term_p term, Sig_p sig)
+{
+   assert(term);
+   assert(sig||TermIsFreeVar(term));
+
+   if(term->arity)
+   {
+      fprintf(out, "(");
+   }
+
+   if(TermIsDBVar(term))
+   {
+      fprintf(out, "db(%ld)", term->f_code);
+   }
+   else if(TermIsFreeVar(term))
+   {
+      VarPrint(out, term->f_code);
+   }
+   else
+   {
+      fputs(SigFindName(sig, term->f_code), out);
+   }
+
+   for(int i = 0; i < term->arity; ++i)
+   {
+      fprintf(out, "   ");
+      TermPrintSExpr(out, term->args[i], sig);
+   }
+   if(term->arity)
+   {
+      fprintf(out, ")");
+   }
+}
+
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermIsFlat()
+//
+//   Return true if the term has no nested subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+----------------------------------------------------------------------*/
+
+bool TermIsFlat(Term_p t)
+{
+   int i;
+
+   if(TermIsConst(t) || TermIsFreeVar(t))
+   {
+      return true;
+   }
+   for(i=0; i<t->arity; i++)
+   {
+      if(!TermIsConst(t->args[i]) && !TermIsFreeVar(t->args[i]))
+      {
+         return false;
+      }
+   }
+   return true;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrettyPrintSimple()
+//
+//   Print a FO term without giving any special semantics to
+//   symbols -- basically prints the serialized syntax tree in a
+//   nicely formatted manner.
+//
+// Global Variables:
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermPrettyPrintSimple(FILE* out, Term_p term, Sig_p sig, int level)
+{
+   int i;
+   assert(term);
+   assert(sig||TermIsAnyVar(term));
+   // no need to change derefs here -- FOL
+
+   for(i=0; i<level; i++)
+   {
+      fputs("  ", out);
+   }
+
+   TypePrintTSTP(out, sig->type_bank, term->type);
+   fprintf(out, ":");
+   if(TermIsDBVar(term))
+   {
+      // assert(term->arity == 0);
+      fprintf(out, "db(%ld)", term->f_code);
+   }
+   else if(TermIsFreeVar(term))
+   {
+      VarPrint(out, term->f_code);
+      fputs(":", out);
+      TypePrintTSTP(out, sig->type_bank, term->type);
+   }
+   else
+   {
+      fputs(SigFindName(sig, term->f_code), out);
+      if(term->arity)
+      {
+         //assert(term->args);
+         assert(term->arity>=1);
+         if(TermIsFlat(term))
+         {
+            fputc('(', out);
+
+            TermPrettyPrintSimple(out, term->args[0], sig, 0);
+
+            for(i=1; i<term->arity; i++)
+            {
+               fputc(',', out);
+               TermPrettyPrintSimple(out, term->args[i], sig, 0);
+            }
+            fputc(')', out);
+         }
+         else
+         {
+            fputs("(\n", out);
+
+            TermPrettyPrintSimple(out, term->args[0], sig, level+1);
+
+            for(i=1; i<term->arity; i++)
+            {
+               fputs(",\n", out);
+               TermPrettyPrintSimple(out, term->args[i], sig, level+1);
+            }
+            fputc('\n', out);
+            for(i=0; i<level; i++)
+            {
+               fputs("  ", out);
+            }
+            putc(')', out);
+         }
+      }
+   }
+}
+
+
+
 
 
 /*-----------------------------------------------------------------------
@@ -329,6 +1083,12 @@ void TermPrintArgList(FILE* out, Term_p *args, int arity, Sig_p sig,
 
 FuncSymbType TermParseOperator(Scanner_p in, DStr_p id)
 {
+   if(TestInpId(in, "$distinct"))
+   {
+      AktTokenError(in,
+                    "$distinct is only allowed as the sole predicate symbol of an atomic formula",
+                    false);
+   }
    FuncSymbType res = FuncSymbParse(in, id);
 
 #ifndef STRICT_TPTP
@@ -364,26 +1124,29 @@ FunCode TermSigInsert(Sig_p sig, const char* name, int arity, bool
    FunCode res;
 
    res = SigInsertId(sig, name, arity, special_id);
-   switch(type)
+   if(res)
    {
-   case FSIdentInt:
-         SigSetFuncProp(sig, res, FPIsInteger);
-         break;
-   case FSIdentFloat:
-         SigSetFuncProp(sig, res, FPIsFloat);
-         break;
-   case FSIdentRational:
-         SigSetFuncProp(sig, res, FPIsRational);
-         break;
-   case FSIdentObject:
+      switch(type)
+      {
+      case FSIdentInt:
+            SigSetFuncProp(sig, res, FPIsInteger);
+            break;
+      case FSIdentFloat:
+            SigSetFuncProp(sig, res, FPIsFloat);
+            break;
+      case FSIdentRational:
+            SigSetFuncProp(sig, res, FPIsRational);
+            break;
+      case FSIdentObject:
          SigSetFuncProp(sig, res, FPIsObject);
          break;
-   case FSIdentInterpreted:
-         SigSetFuncProp(sig, res, FPInterpreted);
-         break;
-   default:
-         /* Nothing */
-         break;
+      case FSIdentInterpreted:
+            SigSetFuncProp(sig, res, FPInterpreted);
+            break;
+      default:
+            /* Nothing */
+            break;
+      }
    }
    return res;
 }
@@ -407,10 +1170,10 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
    Term_p        handle;
    DStr_p        id;
    FuncSymbType id_type;
-   DStr_p        source_name, errpos;
-   SortType      sort;
+   DStr_p        source_name;
+   Type_p        type;
    long          line, column;
-   StreamType    type;
+   StreamType    type_stream;
 
    if(SigSupportLists && TestInpTok(in, OpenSquare))
    {
@@ -422,17 +1185,17 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
       line = AktToken(in)->line;
       column = AktToken(in)->column;
       source_name = DStrGetRef(AktToken(in)->source);
-      type = AktToken(in)->stream_type;
+      type_stream = AktToken(in)->stream_type;
 
       if((id_type = TermParseOperator(in, id))==FSIdentVar)
       {
-         /* A variable may be annotated with a sort */
+         /* A variable may be annotated with a type */
          if(TestInpTok(in, Colon))
          {
             AcceptInpTok(in, Colon);
-            sort = SortParseTSTP(in, vars->sort_table);
+            type = TypeBankParseType(in, vars->sort_table);
             handle = VarBankExtNameAssertAllocSort(vars,
-                                                   DStrView(id), sort);
+                                                   DStrView(id), type);
          }
          else
          {
@@ -441,7 +1204,7 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
       }
       else
       {
-         handle = TermDefaultCellAlloc();
+         handle = NULL;
 
          if(TestInpTok(in, OpenBracket))
          {
@@ -460,8 +1223,7 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
                              false);
             }
 
-            handle->arity = TermParseArgList(in, &(handle->args), sig,
-                                             vars);
+            handle = TermParseArgList(in, sig, vars);
          }
          else
          {
@@ -471,18 +1233,13 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
                                         handle->arity, false, id_type);
          if(!handle->f_code)
          {
-            errpos = DStrAlloc();
+            Error("%s %s used with arity %d but registered with arity %d",
+                  SYNTAX_ERROR,
+                  PosRep(type_stream, source_name, line, column),
+                  DStrView(id),
+                  handle->arity,
+                  SigFindArity(sig, SigFindFCode(sig, DStrView(id))));
 
-            DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-            DStrAppendChar(errpos, ' ');
-            DStrAppendStr(errpos, DStrView(id));
-            DStrAppendStr(errpos, " used with arity ");
-            DStrAppendInt(errpos, (long)handle->arity);
-            DStrAppendStr(errpos, " but registered with arity ");
-            DStrAppendInt(errpos,
-                          (long)SigFindArity(sig, SigFindFCode(sig, DStrView(id))));
-            Error(DStrView(errpos), SYNTAX_ERROR);
-            DStrFree(errpos);
          }
       }
       DStrReleaseRef(source_name);
@@ -497,13 +1254,13 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
 // Function: TermParseArgList()
 //
 //   Parse a list of terms (comma-separated and enclosed in brackets)
-//   into an array of term pointers. Return the number of terms
-//   parsed, and make arg_anchor point to the array. Note: The array
-//   has to have exactly the right size, as it will be handled by
-//   Size[Malloc|Free] for efficiency reasons and may otherwise lead
-//   to a memory leak. This leads to some complexity...
-//   If the arglist is empty, return 0 and use the NULL pointer as
-//   anchor.
+//   into an array of term pointers. Return the actual term containing
+//   the terms parsed. Note: The array has to have exactly the right
+//   size, as it will be handled by Size[Malloc|Free] for efficiency
+//   reasons and may otherwise lead to a memory leak.
+//   This leads to some complexity...
+//   If the arglist is empty, return a default term containing no
+//   arguments.
 //
 // Global Variables: -
 //
@@ -511,10 +1268,10 @@ Term_p TermParse(Scanner_p in, Sig_p sig, VarBank_p vars)
 //
 /----------------------------------------------------------------------*/
 
-int TermParseArgList(Scanner_p in, Term_p** arg_anchor, Sig_p sig,
-                     VarBank_p vars)
+Term_p TermParseArgList(Scanner_p in, Sig_p sig, VarBank_p vars)
 {
    Term_p   tmp;
+   Term_p result;
    PStackPointer i, arity;
    PStack_p args;
 
@@ -522,8 +1279,9 @@ int TermParseArgList(Scanner_p in, Term_p** arg_anchor, Sig_p sig,
    if(TestInpTok(in, CloseBracket))
    {
       NextToken(in);
-      *arg_anchor = NULL;
-      return 0;
+      result = TermDefaultCellAlloc();
+
+      return result;
    }
    args = PStackAlloc();
    tmp = TermParse(in, sig, vars);
@@ -537,14 +1295,15 @@ int TermParseArgList(Scanner_p in, Term_p** arg_anchor, Sig_p sig,
    }
    AcceptInpTok(in, CloseBracket);
    arity = PStackGetSP(args);
-   *arg_anchor = TermArgArrayAlloc(arity);
+   result = TermDefaultCellArityAlloc(arity);
+
    for(i=0;i<arity;i++)
    {
-      (*arg_anchor)[i] = PStackElementP(args,i);
+      result->args[i] = PStackElementP(args,i);
    }
    PStackFree(args);
 
-   return arity;
+   return result;
 }
 
 
@@ -563,18 +1322,31 @@ int TermParseArgList(Scanner_p in, Term_p** arg_anchor, Sig_p sig,
 //
 /----------------------------------------------------------------------*/
 
-Term_p TermCopy(Term_p source, VarBank_p vars, DerefType deref)
+Term_p TermCopy(Term_p source, VarBank_p vars, DBVarBank_p dbvars, DerefType deref)
 {
    Term_p handle;
    int i;
 
    assert(source);
 
+   const int limit = DEREF_LIMIT(source, deref);
    source = TermDeref(source, &deref);
 
-   if(TermIsVar(source))
+   if(TermIsFreeVar(source))
    {
-      handle = VarBankVarAssertAlloc(vars, source->f_code, source->sort);
+      handle = VarBankVarAssertAlloc(vars, source->f_code, source->type);
+   }
+   else if (TermIsDBVar(source))
+   {
+      if(!dbvars)
+      {
+         handle = source;
+      }
+      else
+      {
+         handle = _RequestDBVar(dbvars, source->type, source->f_code);
+         TermSetBank(handle, vars->term_bank);
+      }
    }
    else
    {
@@ -582,10 +1354,12 @@ Term_p TermCopy(Term_p source, VarBank_p vars, DerefType deref)
 
       for(i=0; i<handle->arity; i++)
       {
-         handle->args[i] = TermCopy(source->args[i], vars, deref);
+         handle->args[i] = TermCopy(source->args[i], vars, dbvars,
+                                    CONVERT_DEREF(i, limit, deref));
       }
    }
 
+   TermSetBank(handle, TermGetBank(source));
    return handle;
 }
 
@@ -613,9 +1387,10 @@ Term_p TermCopyKeepVars(Term_p source, DerefType deref)
 
    assert(source);
 
+   const int limit = DEREF_LIMIT(source, deref);
    source = TermDeref(source, &deref);
 
-   if(TermIsVar(source))
+   if(TermIsAnyVar(source))
    {
       return source;
    }
@@ -625,7 +1400,8 @@ Term_p TermCopyKeepVars(Term_p source, DerefType deref)
    for(i=0; i<handle->arity; i++) /* Hack: Loop will not be entered if
                                      arity = 0 */
    {
-      handle->args[i] = TermCopyKeepVars(handle->args[i], deref);
+      handle->args[i] = TermCopyKeepVars(handle->args[i],
+                                         CONVERT_DEREF(i, limit, deref));
    }
    return handle;
 }
@@ -644,34 +1420,10 @@ Term_p TermCopyKeepVars(Term_p source, DerefType deref)
 //
 /----------------------------------------------------------------------*/
 
-
 bool TermStructEqual(Term_p t1, Term_p t2)
 {
-   t1 = TermDerefAlways(t1);
-   t2 = TermDerefAlways(t2);
-
-   if(t1==t2)
-   {
-      return true;
-   }
-
-   if(t1->f_code != t2->f_code)
-   {
-      return false;
-   }
-
-   assert(t1->sort == t2->sort);
-   assert(t1->arity == t2->arity);
-   for(int i=0; i<t1->arity; i++)
-   {
-      if(!TermStructEqual(t1->args[i], t2->args[i]))
-      {
-         return false;
-      }
-   }
-   return true;
+   return TermStructEqualDeref(t1, t2, DEREF_ALWAYS, DEREF_ALWAYS);
 }
-
 
 
 /*-----------------------------------------------------------------------
@@ -695,13 +1447,30 @@ bool TermStructEqualNoDeref(Term_p t1, Term_p t2)
       return true;
    }
 
+   if(TermIsDBVar(t1) != TermIsDBVar(t2))
+   {
+      return false;
+   }
+
    if(t1->f_code != t2->f_code)
    {
       return false;
    }
 
-   assert(t1->sort == t2->sort);
-   assert(t1->arity == t2->arity);
+   if(t1->type != t2->type)
+   {
+      // in HO case, it is posible for term
+      // to have same head but different arities.
+      // in that case the type must be different.
+      assert(problemType == PROBLEM_HO);
+      assert(TermIsPhonyApp(t1) || TermIsDBVar(t1) ||  TermIsLambda(t1) || t1->arity != t2->arity);
+      return false;
+   }
+
+   //old asserts
+   assert(problemType == PROBLEM_HO || t1->type == t2->type);
+   assert(problemType == PROBLEM_HO || t1->arity == t2->arity);
+
    for(int i=0; i<t1->arity; i++)
    {
       if(!TermStructEqualNoDeref(t1->args[i], t2->args[i]))
@@ -726,15 +1495,77 @@ bool TermStructEqualNoDeref(Term_p t1, Term_p t2)
 //
 /----------------------------------------------------------------------*/
 
+// to make sure that we terminate, we do not eta-expand the variables
+// and constants.
 bool TermStructEqualDeref(Term_p t1, Term_p t2, DerefType deref_1, DerefType deref_2)
 {
 
-   t1 = TermDeref(t1, &deref_1);
-   t2 = TermDeref(t2, &deref_2);
+   int limit_1 = DEREF_LIMIT(t1, deref_1);
+   int limit_2 = DEREF_LIMIT(t2, deref_2);
+
+   TB_p bank = TermGetBank(t1) ? TermGetBank(t1) : TermGetBank(t2);
+
+   if(problemType == PROBLEM_HO)
+   {
+      if(deref_1 == DEREF_ALWAYS)
+      {
+         t1 = WHNF_deref(t1);
+      }
+      else
+      {
+         t1 =
+            deref_1 == DEREF_ONCE ?
+               (TermIsFreeVar(t1) ? t1->binding : TBInsertInstantiatedDeref(bank, t1, deref_1)) : t1;
+         t1 = BetaNormalizeDB(bank, t1);
+         limit_1 = INT_MAX;
+         deref_1 = DEREF_NEVER;
+      }
+   }
+   else
+   {
+      t1 = TermDeref(t1, &deref_1);
+   }
+
+   if(problemType == PROBLEM_HO)
+   {
+      if(deref_2 == DEREF_ALWAYS)
+      {
+         t2 = WHNF_deref(t2);
+      }
+      else
+      {
+         t2 =
+            deref_2 == DEREF_ONCE ?
+               (TermIsFreeVar(t2) ? t2->binding : TBInsertInstantiatedDeref(bank, t2, deref_2)) : t2;
+         t2 = BetaNormalizeDB(bank, t2);
+         limit_2 = INT_MAX;
+         deref_2 = DEREF_NEVER;
+      }
+   }
+   else
+   {
+      t2 = TermDeref(t2, &deref_2);
+   }
+
+   if(t1->type != t2->type)
+   {
+      return false;
+   }
+   PruneLambdaPrefix(bank, &t1, &t2);
+
+   if(deref_1 == DEREF_NEVER && deref_2 == DEREF_NEVER)
+   {
+      return t1 == t2;
+   }
 
    if((t1==t2) && (deref_1==deref_2))
    {
       return true;
+   }
+
+   if(TermIsDBVar(t1) != TermIsDBVar(t2))
+   {
+      return false;
    }
 
    if(t1->f_code != t2->f_code)
@@ -742,11 +1573,24 @@ bool TermStructEqualDeref(Term_p t1, Term_p t2, DerefType deref_1, DerefType der
       return false;
    }
 
-   assert(t1->sort == t2->sort);
-   assert(t1->arity == t2->arity);
-   for(int i=0; i<t1->arity; i++)
+   if(t1->type != t2->type)
    {
-      if(!TermStructEqualDeref(t1->args[i], t2->args[i], deref_1, deref_2))
+      // in HO case, it is posible for term
+      // to have same head but different arities.
+      // in that case the type must be different.
+      assert(problemType == PROBLEM_HO);
+      assert(TermIsPhonyApp(t1) || TermIsLambda(t1) || t1->arity != t2->arity);
+      return false;
+   }
+
+   //old asserts
+   assert(problemType == PROBLEM_HO || t1->type == t2->type);
+   assert(problemType == PROBLEM_HO || t1->arity == t2->arity);
+   for(int i=TermIsLambda(t1) ? 1 : 0; i<t1->arity; i++)
+   {
+      if(!TermStructEqualDeref(t1->args[i], t2->args[i],
+                               CONVERT_DEREF(i, limit_1, deref_1),
+                               CONVERT_DEREF(i, limit_2, deref_2)))
       {
          return false;
       }
@@ -754,6 +1598,64 @@ bool TermStructEqualDeref(Term_p t1, Term_p t2, DerefType deref_1, DerefType der
    return true;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TermStructPrefixEqual()
+//
+//   Return true if the two terms have the same
+//   structures except there are trailing arguments in r.
+//   Dereference both terms as designated by deref_1, deref_2.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool TermStructPrefixEqual(Term_p l, Term_p r, DerefType d_l, DerefType d_r,
+                           int remaining, Sig_p sig)
+{
+   bool res = true;
+   if(remaining == 0)
+   {
+      res = TermStructEqualDeref(l, r, d_l, d_r);
+   }
+   else
+   {
+      const int limit_l = DEREF_LIMIT(l, d_l);
+      const int limit_r = DEREF_LIMIT(r, d_r);
+      l = TermDeref(l, &d_l);
+      r = TermDeref(r, &d_r);
+
+      if(TermIsAppliedAnyVar(r) && (r->arity - remaining == 1))
+      {
+         // f-code comparisons would fail without this hack.
+         r = r->args[0];
+      }
+
+      if(l->f_code != r->f_code || (!TermIsAnyVar(r) && r->arity < remaining))
+      {
+         res = false;
+      }
+      else
+      {
+         assert((TermIsAnyVar(l) && TermIsAnyVar(r)) || l->arity == r->arity-remaining);
+
+         for(int i=0; i<l->arity; i++)
+         {
+            if(!TermStructEqualDeref(l->args[i], r->args[i],
+                                      CONVERT_DEREF(i, limit_l, d_l),
+                                      CONVERT_DEREF(i, limit_r, d_r)))
+            {
+               res = false;
+               break;
+            }
+         }
+      }
+   }
+
+   return res;
+}
 /*-----------------------------------------------------------------------
 //
 // Function: TermStructWeightCompare()
@@ -796,11 +1698,25 @@ long TermStructWeightCompare(Term_p t1, Term_p t2)
       return res;
    }
 
-   if(TermIsVar(t1))
+   if(TermIsFreeVar(t1))
    { /* Then t2 also is a variable due to equal weights! */
-      assert(TermIsVar(t2));
-      return t1->sort - t2->sort;
+      assert(problemType == PROBLEM_HO || TermIsFreeVar(t2));
+      return TypesCmp(t1->type, t2->type);
    }
+
+   // DB var is smaller than fcode
+   res = CMP(!TermIsDBVar(t1), !TermIsDBVar(t2));
+   if(res)
+   {
+      return res;
+   }
+
+   if(TermIsDBVar(t1))
+   {
+      assert(TermIsDBVar(t2));
+      return TypesCmp(t1->type, t2->type);
+   }
+
 
    res = t1->arity - t2->arity;
    if(res)
@@ -808,7 +1724,9 @@ long TermStructWeightCompare(Term_p t1, Term_p t2)
       return res;
    }
 
-   assert(t1->sort == t2->sort);
+   //This is a non-valid assert... check with Stephan
+   //  (reason: compares terms from different equations.)
+   //assert(t1->type == t2->type);
    assert(t1->arity == t2->arity);
    for(int i=0; i<t1->arity; i++)
    {
@@ -845,8 +1763,19 @@ long TermLexCompare(Term_p t1, Term_p t2)
       return res;
    }
 
-   assert(t1->sort == t2->sort);
-   assert(t1->arity == t2->arity);
+   if(t1->arity != t2->arity)
+   {
+      // in HO case, it is posible for term
+      // to have same head but different arities.
+      // in that case the type must be different.
+      assert(problemType == PROBLEM_HO);
+      assert(t1->type != t2->type);
+      return t1->arity - t2->arity; //asume length-lexicographic
+   }
+
+   //old asserts
+   assert(problemType == PROBLEM_HO || t1->type == t2->type);
+   assert(problemType == PROBLEM_HO || t1->arity == t2->arity);
    for(i=0; i<t1->arity; i++)
    {
       res = TermLexCompare(t1->args[i], t2->args[i]);
@@ -875,6 +1804,7 @@ bool TermIsSubterm(Term_p super, Term_p test, DerefType deref)
 {
    int i;
 
+   const int limit = DEREF_LIMIT(super, deref);
    super = TermDeref(super, &deref);
 
    if(super == test)
@@ -883,7 +1813,7 @@ bool TermIsSubterm(Term_p super, Term_p test, DerefType deref)
    }
    for(i=0; i<super->arity; i++)
    {
-      if(TermIsSubterm(super->args[i], test, deref))
+      if(TermIsSubterm(super->args[i], test, CONVERT_DEREF(i, limit, deref)))
       {
          return true;
       }
@@ -898,6 +1828,8 @@ bool TermIsSubterm(Term_p super, Term_p test, DerefType deref)
 //
 //   Return true if test is a subterm to super. Uses
 //   TermStructEqualDeref() for equal test.
+//    NB: Deref is not changed since the function is not used.
+//
 //
 // Global Variables: -
 //
@@ -943,14 +1875,18 @@ long TermWeightCompute(Term_p term, long vweight, long fweight)
 {
    long res = 0;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term) ||
+     (TermIsAppliedFreeVar(term) && NormalizePatternAppVar(TermGetBank(term), term)))
    {
+      // if variable is of the form X xn where xn are bound variables -->
+      // then it is counted as a simple variable
       res += vweight;
    }
    else
    {
-      res += fweight;
-      for(int i=0; i<term->arity; i++)
+      // lambdas (and corresponding bound var) are ignored.
+      res += fweight*((TermIsPhonyApp(term) || TermIsDBLambda(term)) ? 0 : 1);
+      for(int i=(TermIsDBLambda(term)?1:0); i<term->arity; i++)
       {
          res += TermWeight(term->args[i], vweight, fweight);
       }
@@ -974,11 +1910,12 @@ long TermWeightCompute(Term_p term, long vweight, long fweight)
 /----------------------------------------------------------------------*/
 
 long TermFsumWeight(Term_p term, long vweight, long flimit,
-                    long *fweights, long default_fweight)
+                    long *fweights, long default_fweight,
+                    long* typefreqs)
 {
    long res = 0;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       res += vweight;
    }
@@ -986,16 +1923,37 @@ long TermFsumWeight(Term_p term, long vweight, long flimit,
    {
       if(term->f_code < flimit)
       {
-         res += fweights[term->f_code];
+         if(!TermIsPhonyApp(term))
+         {
+            res += TermIsDBVar(term) ? default_fweight : fweights[term->f_code];
+         }
+         else
+         {
+            assert(problemType == PROBLEM_HO);
+            if(typefreqs && typefreqs[term->args[0]->type->type_uid])
+            {
+               assert(typefreqs[term->args[0]->type->type_uid] > 0);
+               res += typefreqs[term->args[0]->type->type_uid];
+            }
+         }
       }
       else
       {
-         res += default_fweight;
+         if(!TermIsPhonyApp(term))
+         {
+            res += default_fweight;
+         }
+         else
+         {
+            assert(problemType == PROBLEM_HO);
+         }
+
       }
 
       for(int i = 0; i < term->arity; i++)
       {
-         res += TermFsumWeight(term->args[i], vweight, flimit, fweights, default_fweight);
+         res += TermFsumWeight(term->args[i], vweight, flimit, fweights, default_fweight,
+                               typefreqs);
       }
    }
 
@@ -1035,7 +1993,7 @@ long TermNonLinearWeight(Term_p term, long vlweight, long vweight,
    while(!PStackEmpty(stack))
    {
       handle = PStackPopP(stack);
-      if(TermIsVar(handle))
+      if(TermIsFreeVar(handle))
       {
          if(TermCellQueryProp(handle, TPOpFlag))
          {
@@ -1051,7 +2009,7 @@ long TermNonLinearWeight(Term_p term, long vlweight, long vweight,
       {
          int i;
 
-         res += fweight;
+         res += fweight * (TermIsPhonyApp(handle) ? 0 : 1);
 
          for(i=0; i<handle->arity; i++)
          {
@@ -1092,7 +2050,7 @@ long TermSymTypeWeight(Term_p term, long vweight, long fweight, long
    while(!PStackEmpty(stack))
    {
       handle = PStackPopP(stack);
-      if(TermIsVar(handle))
+      if(TermIsFreeVar(handle))
       {
          res += vweight;
       }
@@ -1110,7 +2068,7 @@ long TermSymTypeWeight(Term_p term, long vweight, long fweight, long
          }
          else
          {
-            res += fweight;
+            res += fweight * (TermIsPhonyApp(handle) ? 0 : 1);
          }
          for(i=0; i<handle->arity; i++)
          {
@@ -1166,7 +2124,7 @@ bool TermIsDefTerm(Term_p term, int min_arity)
 
    assert(term);
 
-   if(TermIsVar(term))
+   if(TermIsAnyVar(term) || TermIsPhonyApp(term) || TermIsLambda(term))
    {
       return false;
    }
@@ -1184,7 +2142,7 @@ bool TermIsDefTerm(Term_p term, int min_arity)
    }
    for(i=0; i<term->arity; i++)
    {
-      if(TermCellQueryProp(term->args[i], TPOpFlag))
+      if(!TermIsFreeVar(term->args[i]) || TermCellQueryProp(term->args[i], TPOpFlag))
       {
          return false;
       }
@@ -1199,6 +2157,7 @@ bool TermIsDefTerm(Term_p term, int min_arity)
 // Function: TermHasFCode()
 //
 //   Return true if f occurs in term, false otherwise.
+//   NB: DeBruijn variables are ignored.
 //
 // Global Variables: -
 //
@@ -1211,6 +2170,11 @@ bool TermHasFCode(Term_p term, FunCode f)
    int i;
 
    assert(term);
+
+   if(TermIsDBVar(term))
+   {
+      return false;
+   }
 
    if(term->f_code == f)
    {
@@ -1243,7 +2207,7 @@ bool TermHasUnboundVariables(Term_p term)
 {
    bool res = false;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       if(!term->binding)
       {
@@ -1282,7 +2246,7 @@ bool TermIsGroundCompute(Term_p term)
 {
    bool res = true;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       res = false;
    }
@@ -1319,22 +2283,67 @@ FunCode TermFindMaxVarCode(Term_p term)
    int i;
    long res, tmp;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       return term->f_code;
    }
    else
    {
       res = 0;
-      for(i=0; i<term->arity; i++)
+      if(!TermIsGround(term))
       {
-         tmp = TermFindMaxVarCode(term->args[i]);
-         res = MIN(res, tmp);
+         for(i=0; i<term->arity; i++)
+         {
+            tmp = TermFindMaxVarCode(term->args[i]);
+            res = MIN(res, tmp);
+         }
       }
    }
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TermFindIteSubterm()
+//
+//   Returns true if it finds an $ite subterm in t. pos is the position
+//   corresponding to this subterm if it is found, empty otherwise.
+//
+// Global Variables:
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+bool TermFindIteSubterm(Term_p t, TermPos_p pos)
+{
+   assert(t);
+   PStackPushP(pos, t);
+   bool found = false;
+
+   for(long i=0; !TermIsLambda(t) && !found && i<t->arity; i++)
+   {
+      PStackPushInt(pos, i);
+      found = found ||
+              (t->args[i]->f_code == SIG_ITE_CODE) ||
+              TermFindIteSubterm(t->args[i], pos);
+      if(!found)
+      {
+         PStackDiscardTop(pos);
+      }
+   }
+
+   if(!found)
+   {
+      // did not find formula subterm
+      PStackDiscardTop(pos);
+      return false;
+   }
+   else
+   {
+      return true;
+   }
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -1356,19 +2365,19 @@ FunCode VarBankCheckBindings(FILE* out, VarBank_p bank, Sig_p sig)
    long      res = 0;
    int       i;
 
-   fprintf(out, "#  VarBankCheckBindings() started...\n");
+   fprintf(out, COMCHAR"  VarBankCheckBindings() started...\n");
    for(i=1; i<PDArraySize(bank->variables); i++)
    {
       term = PDArrayElementP(bank->variables, i);
       if(term)
       {
-         assert(TermIsVar(term));
+         assert(TermIsFreeVar(term));
          if(term->binding)
          {
             res++;
             if(sig)
             {
-               fprintf(out, "# %ld: ", term->f_code);
+               fprintf(out, COMCHAR" %ld: ", term->f_code);
                TermPrint(out, term, sig, DEREF_NEVER);
                fprintf(out, " <--- ");
                TermPrint(out, term, sig, DEREF_ONCE);
@@ -1376,14 +2385,14 @@ FunCode VarBankCheckBindings(FILE* out, VarBank_p bank, Sig_p sig)
             }
             else
             {
-               fprintf(out, "# Var%ld <---- %p\n",
+               fprintf(out, COMCHAR" Var%ld <---- %p\n",
                        term->f_code,
                        (void*)term->binding);
             }
          }
       }
    }
-   fprintf(out, "#  ...VarBankCheckBindings() completed\n");
+   fprintf(out, COMCHAR"  ...VarBankCheckBindings() completed\n");
    return res;
 }
 
@@ -1413,7 +2422,7 @@ void TermAddSymbolDistributionLimited(Term_p term, long *dist_array, long limit)
       term = PStackPopP(stack);
       assert(term);
 
-      if(!TermIsVar(term))
+      if(!TermIsAnyVar(term))
       {
          int i;
 
@@ -1427,6 +2436,48 @@ void TermAddSymbolDistributionLimited(Term_p term, long *dist_array, long limit)
             assert(term->args);
             PStackPushP(stack, term->args[i]);
          }
+      }
+   }
+   PStackFree(stack);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermAddTypeDistribution()
+//
+//   Count occurences of types of symbols in term and store them
+//   in type_arr
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void  TermAddTypeDistribution(Term_p term, Sig_p sig, long* type_arr)
+{
+   PStack_p stack = PStackAlloc();
+   Type_p ty = NULL;
+   assert(term);
+   assert(sig);
+
+   PStackPushP(stack, term);
+
+   while(!PStackEmpty(stack))
+   {
+      term = PStackPopP(stack);
+      assert(term);
+      ty = GetHeadType(sig, term);
+      if(ty) // some polymorphic symbols have no type
+      {
+         type_arr[ty->type_uid]++;
+      }
+
+
+      int i;
+      for(i=TermIsPhonyApp(term) ? 1 : 0; i<term->arity; i++)
+      {
+         PStackPushP(stack, term->args[i]);
       }
    }
    PStackFree(stack);
@@ -1458,16 +2509,16 @@ void TermAddSymbolDistExist(Term_p term, long *dist_array,
       term = PStackPopP(stack);
       assert(term);
 
-      if(!TermIsVar(term))
+      if(!TermIsAnyVar(term))
       {
          int i;
 
          assert(term->f_code > 0);
-         if(!dist_array[term->f_code])
+         if(!dist_array[term->f_code] && !TermIsPhonyApp(term) && !TermIsLambda(term))
          {
             PStackPushInt(exists, term->f_code);
          }
-         dist_array[term->f_code]++;
+         dist_array[term->f_code] += (TermIsPhonyApp(term) || TermIsLambda(term)) ? 0 : 1;
 
          for(i=0; i<term->arity; i++)
          {
@@ -1500,23 +2551,23 @@ void TermAddSymbolFeaturesLimited(Term_p term, long depth,
                                   long *freq_array, long* depth_array,
                                   long limit)
 {
-   if(!TermIsVar(term))
+   if(!TermIsAnyVar(term))
    {
       int i;
 
-      if(term->f_code < limit)
+      if(term->f_code < limit && !TermIsPhonyApp(term))
       {
          freq_array[term->f_code]++;
          depth_array[term->f_code] = MAX(depth, depth_array[term->f_code]);
       }
       else
       {
-         freq_array[0]++;
+         freq_array[0] += TermIsPhonyApp(term) ? 0 : 1;
          depth_array[0] = MAX(depth, depth_array[0]);
       }
       for(i=0; i<term->arity; i++)
       {
-         TermAddSymbolFeaturesLimited(term->args[i], depth+1,
+         TermAddSymbolFeaturesLimited(term->args[i], depth + 1,
                                       freq_array, depth_array,
                                       limit);
       }
@@ -1546,21 +2597,24 @@ void TermAddSymbolFeaturesLimited(Term_p term, long depth,
 void TermAddSymbolFeatures(Term_p term, PStack_p mod_stack, long depth,
                            long *feature_array, long offset)
 {
-   if(!TermIsVar(term))
+   if(!TermIsAnyVar(term))
    {
       int i;
-      long findex = 4*term->f_code+offset;
-
-      if(feature_array[findex] == 0)
+      if(!TermIsPhonyApp(term))
       {
-         PStackPushInt(mod_stack, findex);
-      }
+         long findex = 4*term->f_code+offset;
 
-      feature_array[findex]++;
-      feature_array[findex+1] = MAX(depth, feature_array[findex+1]);
+         if(feature_array[findex] == 0)
+         {
+            PStackPushInt(mod_stack, findex);
+         }
+
+         feature_array[findex]++;
+         feature_array[findex+1] = MAX(depth, feature_array[findex+1]);
+      }
       for(i=0; i<term->arity; i++)
       {
-         TermAddSymbolFeatures(term->args[i], mod_stack, depth+1,
+         TermAddSymbolFeatures(term->args[i], mod_stack, depth + 1,
                                feature_array, offset);
       }
    }
@@ -1571,7 +2625,7 @@ void TermAddSymbolFeatures(Term_p term, PStack_p mod_stack, long depth,
 //
 // Function: TermComputeFunctionRanks()
 //
-//   Assign an occurance rank to each symbol in term.
+//   Assign an occurrence rank to each symbol in term.
 //
 // Global Variables: -
 //
@@ -1583,7 +2637,7 @@ void TermComputeFunctionRanks(Term_p term, long *rank_array, long *count)
 {
    int i;
 
-   if(TermIsVar(term))
+   if(TermIsAnyVar(term))
    {
       return;
    }
@@ -1591,7 +2645,7 @@ void TermComputeFunctionRanks(Term_p term, long *rank_array, long *count)
    {
       TermComputeFunctionRanks(term->args[i], rank_array, count);
    }
-   if(!rank_array[term->f_code])
+   if(!rank_array[term->f_code] && !TermIsPhonyApp(term))
    {
       rank_array[term->f_code] = (*count)++;
    }
@@ -1623,7 +2677,7 @@ long TermCollectPropVariables(Term_p term, PTree_p *tree,
    while(!PStackEmpty(stack))
    {
       term = PStackPopP(stack);
-      if(TermIsVar(term) &&
+      if(TermIsFreeVar(term) &&
          TermCellQueryProp(term,prop))
       {
          if(PTreeStore(tree, term))
@@ -1644,6 +2698,148 @@ long TermCollectPropVariables(Term_p term, PTree_p *tree,
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TermCollectVariables()
+//
+//   Insert all variables in term into
+//   tree. Return number of new variables.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+long TermCollectVariables(Term_p term, PTree_p *tree)
+{
+   long res = 0;
+   PStack_p stack = PStackAlloc();
+   int      i;
+
+   PStackPushP(stack,term);
+
+   while(!PStackEmpty(stack))
+   {
+      term = PStackPopP(stack);
+      if(TermIsFreeVar(term))
+      {
+         if(PTreeStore(tree, term))
+         {
+            res++;
+         }
+      }
+      else
+      {
+         for(i=0; i<term->arity; i++)
+         {
+            if(!TermIsGround(term->args[i]))
+            {
+               PStackPushP(stack,term->args[i]);
+            }
+         }
+      }
+   }
+   PStackFree(stack);
+
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermCollectFCodes()
+//
+//   Insert all f_codes in term into
+//   tree. Return number of new f_codes found
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+long TermCollectFCodes(Term_p term, NumTree_p *tree)
+{
+   long res = 0;
+   PStack_p stack = PStackAlloc();
+   int      i;
+   IntOrP   dummy;
+
+   dummy.i_val = 0;
+   PStackPushP(stack,term);
+
+   while(!PStackEmpty(stack))
+   {
+      term = PStackPopP(stack);
+      if(term->f_code > 0)
+      {
+         if(NumTreeStore(tree, term->f_code, dummy, dummy))
+         {
+            res++;
+         }
+      }
+      for(i=0; i<term->arity; i++)
+      {
+         PStackPushP(stack,term->args[i]);
+      }
+   }
+   PStackFree(stack);
+
+   return res;
+}
+
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermCollectGroundTerms()
+//
+//   Add no-constant ground subterms of term to result. If top_only is
+//   set, only add maximal (in the subterm relation sense) terms,
+//   otherwise add all non-constant ground terms. Returns number of
+//   terms newly added.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations per PTreeInsert()
+//
+/----------------------------------------------------------------------*/
+
+long TermCollectGroundTerms(Term_p term, PTree_p *result, bool all_subterms)
+{
+   PStack_p stack = PStackAlloc();
+   long count = 0;
+   int i;
+
+
+   PStackPushP(stack, term);
+
+   while(!PStackEmpty(stack))
+   {
+      term = PStackPopP(stack);
+      if(!TermIsFreeVar(term))
+      {
+         if(TermIsGround(term))
+         {
+            if(!TermIsConst(term) && PTreeStore(result, term))
+            {
+               count++;
+            }
+         }
+         if(!TermIsGround(term) || all_subterms)
+         {
+            for(i=0; i<term->arity; i++)
+            {
+               PStackPushP(stack, term->args[i]);
+            }
+         }
+      }
+   }
+   PStackFree(stack);
+
+   return count;
+}
 
 
 /*-----------------------------------------------------------------------
@@ -1671,9 +2867,9 @@ long TermAddFunOcc(Term_p term, PDArray_p f_occur, PStack_p res_stack)
    while(!PStackEmpty(stack))
    {
       term = PStackPopP(stack);
-      if(!TermIsVar(term))
+      if(!TermIsAnyVar(term))
       {
-         if(!PDArrayElementInt(f_occur, term->f_code))
+         if(!TermIsPhonyApp(term) && !PDArrayElementInt(f_occur, term->f_code))
          {
             res++;
             PStackPushInt(res_stack, term->f_code);
@@ -1691,6 +2887,39 @@ long TermAddFunOcc(Term_p term, PDArray_p f_occur, PStack_p res_stack)
 }
 
 
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermArrayNoDuplicates()
+//
+//   Checks if there are no duplicates in the
+//
+// Global Variables: -
+//
+// Side Effects    : Changes stack
+//
+/----------------------------------------------------------------------*/
+
+bool TermArrayNoDuplicates(Term_p* args, long size)
+{
+   if (size <= 1)
+   {
+      return true;
+   }
+   else
+   {
+      Term_p copy[size];
+      memcpy(copy, args, sizeof(Term_p)*size);
+      qsort(copy, size, sizeof(Term_p), PCmpFun);
+      bool unique = true;
+      for(long i=1; i<size && unique; i++)
+      {
+         unique = args[i] != args[i-1];
+      }
+      return unique;
+   }
+
+}
 
 
 /*-----------------------------------------------------------------------
@@ -1760,19 +2989,21 @@ Term_p TermCheckConsistency(Term_p term, DerefType deref)
 // Side Effects    : May exit
 //
 /----------------------------------------------------------------------*/
+
 void TermAssertSameSort(Sig_p sig, Term_p t1, Term_p t2)
 {
-   if(t1->sort != t2->sort)
+   if(t1->type != t2->type)
    {
-      fprintf(stderr, "# Error: terms ");
-      TermPrint(stderr, t1, sig, DEREF_NEVER);
+      fprintf(stderr, COMCHAR" Error: terms ");
+      TermPrintDbg(stderr, t1, sig, DEREF_NEVER);
       fprintf(stderr, ": ");
-      SortPrintTSTP(stderr, sig->sort_table, t1->sort);
+      TypePrintTSTP(stderr, sig->type_bank, t1->type);
       fprintf(stderr, " and ");
-      TermPrint(stderr, t2, sig, DEREF_NEVER);
+      TermPrintDbg(stderr, t2, sig, DEREF_NEVER);
       fprintf(stderr, ": ");
-      SortPrintTSTP(stderr, sig->sort_table, t2->sort);
-      fprintf(stderr, " should have same sort\n");
+      TypePrintTSTP(stderr, sig->type_bank, t2->type);
+      fprintf(stderr, " should have the same sort\n");
+      assert(false);
       Error("Type error", SYNTAX_ERROR);
    }
 }
@@ -1791,6 +3022,7 @@ void TermAssertSameSort(Sig_p sig, Term_p t1, Term_p t2)
 // Side Effects    : Memory operations
 //
 /----------------------------------------------------------------------*/
+
 bool TermIsUntyped(Term_p term)
 {
    bool res = true;
@@ -1803,7 +3035,7 @@ bool TermIsUntyped(Term_p term)
    {
       term = PLocalStackPop(stack);
 
-      if(term->sort == STIndividuals || term->sort == STBool)
+      if(TypeIsIndividual(term->type) || TypeIsBool(term->type))
       {
          PLocalStackPushTermArgs(stack, term);
       }
@@ -1819,92 +3051,146 @@ bool TermIsUntyped(Term_p term)
    return res;
 }
 
-// TODO: remove
-void TermCellSetPropRec(Term_p term, TermProperties prop)
+/*-----------------------------------------------------------------------
+//
+// Function: TermAppEncode()
+//
+//   App-encodes the term.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Term_p TermAppEncode(Term_p orig, Sig_p sig)
 {
-   PStack_p open = PStackAlloc();
-   assert(term);
-
-   PStackPushP(open, term);
-
-   while(!PStackEmpty(open))
+   if(orig->arity == 0)
    {
-      term = PStackPopP(open);
-      assert(term);
-
-      TermCellSetProp(term, prop); 
-
-      if(!TermIsVar(term))
-      {
-         int i;
-
-         for(i=0; i<term->arity; i++)
-         {
-            assert(term->args);
-            PStackPushP(open, term->args[i]);
-         }
-      }
+      return TermCopyKeepVars(orig, DEREF_NEVER);
    }
-   PStackFree(open);
+
+   assert(orig->arity > 0);
+   Term_p orig_prefix = discard_last(orig);
+   Term_p applied_to  = orig->args[orig->arity-1];
+
+   assert(TermIsFreeVar(orig_prefix) || !orig_prefix->type);
+   TypeInferSort(sig, orig_prefix, NULL);
+   assert(orig_prefix->type);
+
+   Term_p app_encoded = TermTopAlloc(SigGetTypedApp(sig, orig_prefix->type, applied_to->type, orig->type), 2);
+   app_encoded->args[0] = TermAppEncode(orig_prefix, sig);
+   app_encoded->args[1] = TermAppEncode(applied_to, sig);
+
+   if(!TermIsFreeVar(orig_prefix))
+   {
+      TermTopFree(orig_prefix);
+   }
+
+   return app_encoded;
 }
 
-NumTree_p create_var_renaming_de_bruin(VarBank_p vars, Term_p term)
+/*-----------------------------------------------------------------------
+//
+// Function: TermCreatePrefix()
+//
+//    Create a prefix containing arg_num arguments of original term orig.
+//    If orig was an applied variable and arg_num is 0, return the shared
+//    variable that is the first argument.
+//
+//    NB: In case caller needs proper prefix, returned term will not be
+//    shared (unless it is a variable head of applied variable)!
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Term_p TermCreatePrefix(Term_p orig, int arg_num)
 {
-   int i;
-   NumTree_p node;
-   NumTree_p root;
-   PStack_p open;
-   long fresh_var_code;
+   assert(orig && arg_num >= 0 && orig->arity >= arg_num);
+   assert(!TermIsPhonyApp(orig) || orig->arity != arg_num);
 
-   open = PStackAlloc();
-   fresh_var_code = -2;
-   root = NULL;
+   Term_p prefix;
 
-   PStackPushP(open, term);
-   while(!PStackEmpty(open))
+   if(arg_num == ARG_NUM(orig))
    {
-      term = PStackPopP(open);
-      if(TermIsVar(term))
-      {
-         if (!NumTreeFind(&root, term->f_code)) {
-            node = NumTreeCellAllocEmpty();
-            node->key = term->f_code;
-            node->val1.p_val = VarBankVarAssertAlloc(vars, fresh_var_code, term->sort);
-            //node->val1.p_val = VarBankVarAssertAlloc(vars, fresh_var_code, STIndividuals);
-            fresh_var_code -= 2;
-
-            NumTreeInsert(&root, node);
-         }
-      }
-      else
-      {
-         for(i=0; i<term->arity; i++)
-         {
-            PStackPushP(open, term->args[term->arity-1-i]);
-         }
-      }
+      prefix = orig;
    }
-   PStackFree(open);
+   else if(TermIsPhonyApp(orig) && arg_num == 0)
+   {
+      // due to app-encoding of applied variables,
+      // the term head is hidden in first argument
+      prefix = orig->args[0];
+   }
+   else
+   {
+      assert(arg_num < ARG_NUM(orig));
+      int pref_len = arg_num + (TermIsPhonyApp(orig) ? 1 : 0);
+      prefix = TermTopAlloc(orig->f_code, pref_len);
 
-   return root;
+      for(int i=0; i < pref_len; i++)
+      {
+         prefix->args[i] = orig->args[i];
+      }
+
+      assert(!TermIsShared(prefix));
+   }
+
+   return prefix;
 }
 
-Term_p TermCopyRenameVars(NumTree_p* renaming, Term_p term) 
+/*-----------------------------------------------------------------------
+//
+// Function: TermFOOLPrint()
+//
+//   Print a formula using only signature (not bank). Prints
+//   equations as infix.
+//
+// Global Variables:
+//
+// Side Effects    : Output
+//
+/----------------------------------------------------------------------*/
+
+void TermFOOLPrint(FILE* out, Sig_p sig, TFormula_p form)
+{
+   do_fool_print(out, sig, form, 0);
+}
+
+/*----------------------------------------------------------------------*/
+//
+// Function: TermCopyRenameVars()
+//
+//   Create a term copy with variables renamed.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/*----------------------------------------------------------------------*/
+
+Term_p TermCopyRenameVars(NumTree_p* renaming, Term_p term)
 {
     int i;
     Term_p copy;
     NumTree_p entry;
 
-    if (TermIsVar(term))
+    if (TermIsFreeVar(term))
     {
         entry = NumTreeFind(renaming, term->f_code);
         assert(entry);
         copy = (Term_p)(entry->val1.p_val);
     }
-    else 
+    else if (TermIsDBVar(term))
+    {
+        copy = term;
+    }
+    else
     {
         copy = TermTopCopy(term);
-        for (i=0; i<term->arity; i++) 
+        copy->type = term->type;
+        for (i=0; i<term->arity; i++)
         {
             copy->args[i] = TermCopyRenameVars(renaming, term->args[i]);
         }
@@ -1914,19 +3200,19 @@ Term_p TermCopyRenameVars(NumTree_p* renaming, Term_p term)
     return copy;
 }
 
-Term_p TermCopyNormalizeVars(VarBank_p vars, Term_p term, VarNormStyle var_norm) 
-{
-   switch (var_norm) {
-   case NSUnivar:
-      return TermCopyUnifyVars(vars,term);
-   case NSAlpha:
-      return TermCopyNormalizeVarsAlpha(vars,term);
-   default:
-      return TermCopy(term,vars,DEREF_NEVER);
-   } 
-}
+/*-----------------------------------------------------------------------
+//
+// Function: TermCopyNormalizeVarsAlpha()
+//
+//   Create an alpha-normalized term copy.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
 
-Term_p TermCopyNormalizeVarsAlpha(VarBank_p vars, Term_p term) 
+Term_p TermCopyNormalizeVarsAlpha(VarBank_p vars, Term_p term)
 {
     Term_p copy;
     NumTree_p renaming;
@@ -1938,23 +3224,285 @@ Term_p TermCopyNormalizeVarsAlpha(VarBank_p vars, Term_p term)
     return copy;
 }
 
-Term_p TermCopyUnifyVars(VarBank_p vars, Term_p term) 
+/*-----------------------------------------------------------------------
+//
+// Function: TermCopyUnifyVars()
+//
+//   Create a term copy with all the variables unified (to X0).
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Term_p TermCopyUnifyVars(VarBank_p vars, Term_p term)
 {
     int i;
 
-    if (TermIsVar(term))
+    if (TermIsFreeVar(term))
     {
-        //return VarBankVarAssertAlloc(vars, -2, STIndividuals);
-        return VarBankVarAssertAlloc(vars, -2, term->sort);
+        return VarBankVarAssertAlloc(vars, -2, vars->sort_table->i_type);
+    }
+    else if (TermIsDBVar(term))
+    {
+        return term;
     }
 
     Term_p new = TermTopCopy(term);
-    for (i=0; i<term->arity; i++) 
+    for (i=0; i<term->arity; i++)
     {
         new->args[i] = TermCopyUnifyVars(vars, term->args[i]);
     }
 
     return new;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermCopyRenameVars()
+//
+//   Create a term copy using the specified variable normalization.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+Term_p TermCopyNormalizeVars(VarBank_p vars, Term_p term,
+   VarNormStyle var_norm)
+{
+   switch (var_norm) {
+   case NSUnivar:
+      return TermCopyUnifyVars(vars,term);
+   case NSAlpha:
+      return TermCopyNormalizeVarsAlpha(vars,term);
+   default:
+      return TermCopy(term,vars,NULL,DEREF_NEVER);
+   }
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermDAGWeight()
+//
+//    Compute the DAG weight of a term. More concretely: For each
+//    occurrence of an already considered subterm, count
+//    dup_weigth. For all new termcells count fweight for function
+//    sybmbols and vweight for variables. The new_term parameter
+//    indicates if the term shall be considered individually, or if
+//    this is a continuation of a previous computation which already
+//    might have seen some subterms.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations, manipulates TPPOpFlag in term
+//                   cells.
+//
+/----------------------------------------------------------------------*/
+
+long TermDAGWeight(Term_p term, long fweight, long vweight,
+                   long dup_weight, bool new_term)
+{
+   PStack_p stack;
+   long res = 0;
+   int i;
+
+   assert(term);
+
+   if(new_term)
+   {
+      TermDelPropOpt(term, TPOpFlag);
+   }
+   stack = PStackAlloc();
+   PStackPushP(stack, term);
+
+   // printf("(F%ld/V%ld)\n", fweight, vweight);
+
+   while(!PStackEmpty(stack))
+   {
+      term = PStackPopP(stack);
+      assert(term);
+      if(TermCellQueryProp(term, TPOpFlag))
+      {
+         res += dup_weight;
+      }
+      else
+      {
+         TermCellSetProp(term, TPOpFlag);
+         if(TermIsFreeVar(term))
+         {
+            res += vweight;
+         }
+         else
+         {
+            res += fweight;
+            for(i=0; i< term->arity; i++)
+            {
+               PStackPushP(stack, term->args[i]);
+            }
+         }
+      }
+   }
+   PStackFree(stack);
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermIsDBClosed()
+//
+//    Checks if term has no leaky variables.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations, manipulates TPPOpFlag in term
+//                   cells.
+//
+/----------------------------------------------------------------------*/
+bool TermIsDBClosed(Term_p term)
+{
+   return !TermHasDBSubterm(term) || do_is_db_closed(term, 0);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermApplyArg()
+//
+//   Applies one term to the other. Performs rudimentary typechecking.
+//   Term is UNSHARED.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+Term_p TermApplyArg(TypeBank_p tb, Term_p s, Term_p arg)
+{
+   assert(TypeIsArrow(s->type));
+   assert(s->type->args[0] == arg->type);
+
+   Term_p s_arg = NULL;
+   if ((!TermIsAnyVar(s) && !TermIsLambda(s)))
+   {
+      s_arg = TermTopAlloc(s->f_code, s->arity+1);
+      for(int i=0; i<s->arity; i++)
+      {
+         s_arg->args[i] = s->args[i];
+      }
+      s_arg->args[s->arity] = arg;
+   }
+   else
+   {
+      s_arg = TermTopAlloc(SIG_PHONY_APP_CODE, 2);
+      s_arg->args[0] = s;
+      s_arg->args[1] = arg;
+   }
+
+   s_arg->type = TypeBankInsertTypeShared(tb, TypeDropFirstArg(s->type));
+
+   return s_arg;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermComputeOrder()
+//
+//   Computes the maximal order of the symbols that appear in the term.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+int TermComputeOrder(Sig_p sig, Term_p term)
+{
+   PStack_p subterms = PStackAlloc();
+   PStackPushP(subterms, term);
+   int ord = VAR_ORDER(term->type);
+
+   while(!PStackEmpty(subterms))
+   {
+      Term_p subterm = PStackPopP(subterms);
+      ord = MAX(ord, VAR_ORDER(subterm->type));
+
+      for(int i=TermIsLambda(subterm) ? 1 : 0; i<subterm->arity; i++)
+      {
+         PStackPushP(subterms, subterm->args[i]);
+      }
+   }
+
+   PStackFree(subterms);
+   return ord;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermPrintVarBinds()
+//
+//   Prints all the variables and their bindings from the term t
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void visitor(void* sig, void* tp)
+{
+   Term_p t = tp;
+   DBG_PRINT(stderr, "", TermPrintDbg(stderr, t, sig, DEREF_NEVER), " <- ");
+   if(t->binding)
+   {
+      DBG_PRINT(stderr, "", TermPrintDbg(stderr, t->binding, sig, DEREF_NEVER), ";");
+   }
+   else
+   {
+      fprintf(stderr, "/;");
+   }
+}
+
+void TermPrintDbgVarBinds(Sig_p sig, Term_p t)
+{
+   PTree_p vars = NULL;
+   TermCollectVariables(t, &vars);
+   PTreeVisitInOrder(vars, visitor, sig);
+   PTreeFree(vars);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TermTrimImplications()
+//
+//   Consider only the conclusion part of the implication for
+//   considering the symbols in SinE.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+#define TRIM_THRESHOLD 10
+Term_p TermTrimImplications(Sig_p sig, Term_p f)
+{
+   Term_p orig_f = f;
+   while(TFormulaIsQuantified(sig, f) && f->arity == 2)
+   {
+      f = f->args[1];
+   }
+
+   int num_impls = 0;
+   while(f->f_code == sig->impl_code && f->arity == 2)
+   {
+      num_impls++;
+      f = f->args[1];
+   }
+   return num_impls >= TRIM_THRESHOLD ? f : orig_f;
 }
 
 /*---------------------------------------------------------------------*/

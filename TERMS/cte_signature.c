@@ -55,14 +55,23 @@ static void sig_print_operator(FILE* out, Sig_p sig, FunCode op, bool comments)
 {
    if(comments)
    {
-      fprintf(out, "   %-13s : %2d    #  %2ld %2d \n",
-              sig->f_info[op].name, sig->f_info[op].arity, op,
+      fprintf(out, "   %-13s : %2d    "COMCHAR"  %2ld %2d ",
+              sig->f_info[op].pname, sig->f_info[op].arity, op,
               sig->f_info[op].properties);
+      if(sig->f_info[op].type)
+      {
+         TypePrintTSTP(out, sig->type_bank, sig->f_info[op].type);
+      }
+      else
+      {
+               fprintf(stdout,"(no type)");
+      }
+      fprintf(stdout,"\n");
    }
    else
    {
       fprintf(out, "   %-13s : %2d\n",
-              sig->f_info[op].name, sig->f_info[op].arity);
+              sig->f_info[op].pname, sig->f_info[op].arity);
    }
 }
 
@@ -113,7 +122,7 @@ static void sig_compute_alpha_ranks(Sig_p sig)
 //
 /----------------------------------------------------------------------*/
 
-Sig_p SigAlloc(SortTable_p sort_table)
+Sig_p SigAlloc(TypeBank_p bank)
 {
    Sig_p handle;
 
@@ -127,17 +136,17 @@ Sig_p SigAlloc(SortTable_p sort_table)
    handle->f_index = NULL;
    handle->ac_axioms = PStackAlloc();
 
-   handle->sort_table = sort_table;
-   handle->type_table = TypeTableAlloc(sort_table);
+   handle->type_bank = bank;
+   handle->typed_symbols = false;
 
    SigInsertId(handle, "$true", 0, true);
    assert(SigFindFCode(handle, "$true")==SIG_TRUE_CODE);
    SigSetFuncProp(handle, SIG_TRUE_CODE, FPInterpreted);
-   SigDeclareType(handle, SIG_TRUE_CODE, TypeNewConstant(handle->type_table, STBool));
+   SigDeclareType(handle, SIG_TRUE_CODE, handle->type_bank->bool_type);
    SigInsertId(handle, "$false", 0, true);
    assert(SigFindFCode(handle, "$false")==SIG_FALSE_CODE);
    SigSetFuncProp(handle, SIG_FALSE_CODE, FPInterpreted);
-   SigDeclareType(handle, SIG_FALSE_CODE, TypeNewConstant(handle->type_table, STBool));
+   SigDeclareType(handle, SIG_FALSE_CODE, handle->type_bank->bool_type);
 
    if(SigSupportLists)
    {
@@ -146,8 +155,6 @@ Sig_p SigAlloc(SortTable_p sort_table)
       SigInsertId(handle, "$cons", 2, true);
       assert(SigFindFCode(handle, "$cons")==SIG_CONS_CODE);
    }
-
-
    handle->internal_symbols = handle->f_count;
 
    handle->eqn_code      = 0;
@@ -168,11 +175,15 @@ Sig_p SigAlloc(SortTable_p sort_table)
    handle->bimpl_code        = 0;
    handle->xor_code          = 0;
    handle->answer_code       = 0;
+   handle->distinct_code     = 0;
 
    handle->skolem_count      = 0;
    handle->newpred_count     = 0;
+   handle->newdef_count      = 0;
 
    handle->distinct_props = FPDistinctProp;
+   handle->let_scopes = PStackAlloc();
+   handle->let_names = PStackAlloc();
    return handle;
 }
 
@@ -197,16 +208,22 @@ Sig_p SigAlloc(SortTable_p sort_table)
 
 void SigInsertInternalCodes(Sig_p sig)
 {
-   int i_sort = STIndividuals;
-
    assert((SigSupportLists && sig->internal_symbols == SIG_CONS_CODE) ||
           (!SigSupportLists && sig->internal_symbols == SIG_FALSE_CODE));
+
+   Type_p bool2[2] = {sig->type_bank->bool_type, sig->type_bank->bool_type};
+   Type_p bool3[3] = {sig->type_bank->bool_type, sig->type_bank->bool_type,
+                      sig->type_bank->bool_type};
+   Type_p unary_log_op_type =
+      TypeBankInsertTypeShared(sig->type_bank, AllocArrowTypeCopyArgs(2, bool2));
+   Type_p binary_log_op_type =
+      TypeBankInsertTypeShared(sig->type_bank, AllocArrowTypeCopyArgs(3, bool3));
 
    sig->eqn_code    = SigInsertId(sig, "$eq",   2, true);
    SigSetPolymorphic(sig, sig->eqn_code, true);
 
    sig->neqn_code   = SigInsertId(sig, "$neq",   2, true);
-   SigSetPolymorphic(sig, sig->eqn_code, true);
+   SigSetPolymorphic(sig, sig->neqn_code, true);
 
    sig->qex_code   = SigInsertId(sig, "$qex",   2, true);
    sig->qall_code  = SigInsertId(sig, "$qall",  2, true);
@@ -214,19 +231,66 @@ void SigInsertInternalCodes(Sig_p sig)
    SigSetPolymorphic(sig, sig->qall_code, true);
 
    sig->not_code   = SigInsertFOFOp(sig, "$not",   1);
+   SigDeclareFinalType(sig, sig->not_code, unary_log_op_type);
    sig->and_code   = SigInsertFOFOp(sig, "$and",   2);
+   SigDeclareFinalType(sig, sig->and_code, binary_log_op_type);
    sig->or_code    = SigInsertFOFOp(sig, "$or",    2);
+   SigDeclareFinalType(sig, sig->or_code, binary_log_op_type);
    sig->impl_code  = SigInsertFOFOp(sig, "$impl",  2);
+   SigDeclareFinalType(sig, sig->impl_code, binary_log_op_type);
    sig->equiv_code = SigInsertFOFOp(sig, "$equiv", 2);
+   SigDeclareFinalType(sig, sig->equiv_code, binary_log_op_type);
    sig->nand_code  = SigInsertFOFOp(sig, "$nand",  2);
+   SigDeclareFinalType(sig, sig->nand_code, binary_log_op_type);
    sig->nor_code   = SigInsertFOFOp(sig, "$nor",   2);
+   SigDeclareFinalType(sig, sig->nor_code, binary_log_op_type);
    sig->bimpl_code = SigInsertFOFOp(sig, "$bimpl", 2);
+   SigDeclareFinalType(sig, sig->bimpl_code, binary_log_op_type);
    sig->xor_code   = SigInsertFOFOp(sig, "$xor",   2);
-
+   SigDeclareFinalType(sig, sig->xor_code, binary_log_op_type);
    sig->answer_code =  SigInsertId(sig, "$answer", 1, true);
    SigSetFuncProp(sig, sig->answer_code, FPInterpreted|FPPseudoPred);
-   SigDeclareFinalType(sig, sig->answer_code,
-                       TypeNewFunction(sig->type_table, STBool, 1, &i_sort));
+
+#ifndef NDEBUG
+   // surpressing compiler warning
+   FunCode f_code =
+#endif
+   SigInsertId(sig, "$@_var", 1, true);
+   assert(f_code == SIG_PHONY_APP_CODE); //for future code changes
+#ifndef NDEBUG
+   f_code =
+#endif
+   SigInsertId(sig, "$named_lam", 2, true);
+   assert(f_code == SIG_NAMED_LAMBDA_CODE); //for future code changes
+#ifndef NDEBUG
+   f_code =
+#endif
+   SigInsertId(sig, "$db_lam", 2, true);
+   assert(f_code == SIG_DB_LAMBDA_CODE); //for future code changes
+#ifndef NDEBUG
+   f_code =
+#endif
+   SigInsertId(sig, "$ite", 3, true);
+   // SigSetPolymorphic(sig, SIG_ITE_CODE, true);
+   assert(f_code == SIG_ITE_CODE); //for future code changes
+#ifndef NDEBUG
+   f_code =
+#endif
+   SigInsertId(sig, "$let", 3, true);
+   // SigSetPolymorphic(sig, SIG_LET_CODE, true);
+   assert(f_code == SIG_LET_CODE); //for future code changes
+
+   Type_p* args = TypeArgArrayAlloc(2);
+   args[1] = sig->type_bank->bool_type;
+   args[0] = sig->type_bank->i_type;
+
+   Type_p answer_type =
+      TypeBankInsertTypeShared(sig->type_bank, AllocArrowType(2, args));
+
+   SigDeclareFinalType(sig, sig->answer_code, answer_type);
+
+   sig->distinct_code = SigInsertId(sig, "$distinct", -1, true);
+   SigSetPolymorphic(sig, sig->distinct_code, true);
 
    sig->internal_symbols = sig->f_count;
 }
@@ -249,9 +313,17 @@ void SigFree(Sig_p junk)
 {
    assert(junk);
    assert(junk->f_info);
+   FunCode i;
 
    /* names are shared with junk->f_index and are free()ed by the
       StrTreeFree() call below! */
+   for(i=0; i< junk->f_count; i++)
+   {
+      if(junk->f_info[i].pname)
+      {
+         FREE(junk->f_info[i].pname);
+      }
+   }
    FREE(junk->f_info);
    StrTreeFree(junk->f_index);
    PStackFree(junk->ac_axioms);
@@ -259,7 +331,16 @@ void SigFree(Sig_p junk)
    {
       PDArrayFree(junk->orn_codes);
    }
-   TypeTableFree(junk->type_table);
+   // if everything is OK let scopes are closed at the end
+   assert(PStackEmpty(junk->let_scopes));
+   PStackFree(junk->let_scopes);
+
+   while(!PStackEmpty(junk->let_names))
+   {
+      char* name = PStackPopP(junk->let_names);
+      FREE(name);
+   }
+   PStackFree(junk->let_names);
 
    SigCellFree(junk);
 }
@@ -281,9 +362,21 @@ void SigFree(Sig_p junk)
 FunCode SigFindFCode(Sig_p sig, const char* name)
 {
    StrTree_p entry;
+   DStr_p raw_name = NULL;
 
+
+   if(name[0]=='\'')
+   {
+      raw_name = DStrAlloc();
+      DStrAppendStr(raw_name, name+1);
+      DStrDeleteLastChar(raw_name);
+      name = DStrView(raw_name);
+   }
    entry = StrTreeFind(&(sig->f_index), name);
-
+   if(raw_name)
+   {
+      DStrFree(raw_name);
+   }
    if(entry)
    {
       return entry->val1.i_val;
@@ -316,7 +409,7 @@ bool SigIsPredicate(Sig_p sig, FunCode f_code)
       return true;
    }
    type = SigGetType(sig, f_code);
-   return type && type->domain_sort == STBool;
+   return type && TypeIsPredicate(type);
 }
 
 
@@ -345,7 +438,7 @@ bool SigIsFunction(Sig_p sig, FunCode f_code)
    }
 
    type = SigGetType(sig, f_code);
-   return type && type->domain_sort != STBool;
+   return type && !TypeIsPredicate(type);
 }
 
 
@@ -381,6 +474,7 @@ bool SigIsFixedType(Sig_p sig, FunCode f_code)
 // Side Effects    : Modifiy signature
 //
 /----------------------------------------------------------------------*/
+
 void SigFixType(Sig_p sig, FunCode f_code)
 {
    assert(f_code > 0);
@@ -400,9 +494,9 @@ void SigFixType(Sig_p sig, FunCode f_code)
 // Side Effects    : -
 //
 /----------------------------------------------------------------------*/
+
 bool SigIsPolymorphic(Sig_p sig, FunCode f_code)
 {
-   // printf("# =>>> %ld > %ld\n", sig->f_count, f_code);
    assert(f_code > 0);
    assert(f_code <= sig->f_count);
 
@@ -420,6 +514,7 @@ bool SigIsPolymorphic(Sig_p sig, FunCode f_code)
 // Side Effects    : modifies the signature
 //
 /----------------------------------------------------------------------*/
+
 void SigSetPolymorphic(Sig_p sig, FunCode f_code, bool value)
 {
    assert(f_code > 0);
@@ -440,6 +535,7 @@ void SigSetPolymorphic(Sig_p sig, FunCode f_code, bool value)
 // Side Effects    : -
 //
 /----------------------------------------------------------------------*/
+
 bool SigQueryProp(Sig_p sig, FunCode f_code, FunctionProperties prop)
 {
    assert(f_code > 0);
@@ -474,7 +570,6 @@ void SigSetSpecial(Sig_p sig, FunCode f_code, bool value)
       SigDelFuncProp(sig,f_code,FPSpecial);
    }
 }
-
 
 
 /*-----------------------------------------------------------------------
@@ -562,24 +657,57 @@ void SigSetAllSpecial(Sig_p sig, bool value)
 //
 /----------------------------------------------------------------------*/
 
+#define MULTI_ARITY_HACK
+
 FunCode SigInsertId(Sig_p sig, const char* name, int arity, bool special_id)
 {
    long      pos;
    StrTree_p new, test;
+   DStr_p    raw_name = DStrAlloc(), fix_name = DStrAlloc();
+   const char *rawname, *prtname;
 
-   pos = SigFindFCode(sig, name);
+   prtname = name;
+   rawname = name;
+
+   if(name[0]=='\'')
+   {
+      DStrAppendStr(raw_name, name+1);
+      DStrDeleteLastChar(raw_name);
+      rawname = DStrView(raw_name);
+      prtname = name;
+   }
+
+   pos = SigFindFCode(sig, rawname);
 
    if(pos) /* name is already known */
    {
-      if(sig->f_info[pos].arity != arity)
+      if(sig->f_info[pos].arity != arity && problemType == PROBLEM_FO)
       {
-         printf("Problem: %s %d != %d\n", name, arity, sig->f_info[pos].arity);
+         //printf("Problem: %s %d != %d\n", rawname, arity, sig->f_info[pos].arity);
+#ifdef MULTI_ARITY_HACK
+         DStrAppendStr(fix_name, name);
+         DStrAppendStr(fix_name, "_ARITYFIX");
+         DStrAppendInt(fix_name, arity);
+         DStrAppendStr(fix_name, " ");  /* Trailing space should ensure that it
+                                         * cannot come from the real parser */
+         prtname = rawname;
+         rawname = DStrView(fix_name);
+         pos = SigFindFCode(sig, rawname);
+#else
+         DStrFree(raw_name);
+         DStrFree(fix_name);
          return 0; /* ...but incompatible */
+#endif
       }
+   }
+   if(pos)
+   {
       if(special_id)
       {
          SigSetSpecial(sig, pos, true);
       }
+      DStrFree(raw_name);
+      DStrFree(fix_name);
       return pos; /* all is fine... */
    }
    /* Now insert the new name...ensure that there is space */
@@ -594,11 +722,14 @@ FunCode SigInsertId(Sig_p sig, const char* name, int arity, bool special_id)
    /* Insert the element in f_index and f_info */
    sig->f_count++;
    sig->f_info[sig->f_count].name
-      = SecureStrdup(name);
+      = SecureStrdup(rawname);
+   sig->f_info[sig->f_count].pname
+      = SecureStrdup(prtname);
    sig->f_info[sig->f_count].arity = arity;
    sig->f_info[sig->f_count].properties = FPIgnoreProps;
    sig->f_info[sig->f_count].type = NULL;
    sig->f_info[sig->f_count].feature_offset = -1;
+   sig->f_info[sig->f_count].poly_typecheck = NULL;
    new = StrTreeCellAllocEmpty();
    new->key = sig->f_info[sig->f_count].name;
    new->val1.i_val = sig->f_count;
@@ -606,6 +737,108 @@ FunCode SigInsertId(Sig_p sig, const char* name, int arity, bool special_id)
    test = StrTreeInsert(&(sig->f_index), new);
    UNUSED(test); assert(test == NULL);
    SigSetSpecial(sig,sig->f_count,special_id);
+   sig->alpha_ranks_valid = false;
+   DStrFree(raw_name);
+   DStrFree(fix_name);
+   return sig->f_count;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigPopId()
+//
+//   Remove the last symbol from the signature. This should only be
+//   done when no structures use it - otherwise the behaviour is
+//   undefined. This also ignores the Let-Id-Stack. The function
+//   returns the old sig->f_count (equivalent to the removed
+//   identifier), or 0 if the signature is empty.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
+
+FunCode SigPopId(Sig_p sig)
+{
+   FunCode res = 0;
+
+   if(sig->f_count)
+   {
+      res = sig->f_count;
+      StrTreeDeleteEntry(&(sig->f_index), sig->f_info[sig->f_count].name);
+      // Identifier is freed (unexpectedly?) in StrTreeDeleteEntry()
+      //FREE(sig->f_info[sig->f_count].name);
+      sig->f_count--;
+   }
+   return res;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigBacktrack()
+//
+//    Remove all symbols with f_codes > f_count from the signature. See
+//    SigPopId() for caveats. Returns the number of symbols popped.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+long SigBacktrack(Sig_p sig, FunCode f_count)
+{
+   long res = 0;
+
+   while(sig->f_count > f_count)
+   {
+      res++;
+      SigPopId(sig);
+   }
+   //printf("Signature backtracked to %ld\n", f_count);
+   return res;
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigInsertLetId()
+//
+//   Insert symbol with the given name and type whose name is of local
+//   character -- it will not be stored in f_index, and it will not be
+//   checked if the symbol already exists.
+//
+// Global Variables: -
+//
+// Side Effects    : Potential memory operations.
+//
+/----------------------------------------------------------------------*/
+
+FunCode SigInsertLetId(Sig_p sig, const char* name, Type_p type)
+{
+   assert(type);
+   if(sig->f_count == sig->size-1)
+   {
+      /* sig->size+= DEFAULT_SIGNATURE_SIZE; */
+      sig->size *= DEFAULT_SIGNATURE_GROW;
+      sig->f_info  = SecureRealloc(sig->f_info,
+                                   sizeof(FuncCell)*sig->size);
+   }
+
+   /* Insert the element in f_index and f_info */
+   sig->f_count++;
+   sig->f_info[sig->f_count].name
+      = SecureStrdup(name);
+   PStackPushP(sig->let_names, sig->f_info[sig->f_count].name);
+   sig->f_info[sig->f_count].arity = TypeGetMaxArity(type);
+   sig->f_info[sig->f_count].properties = FPIgnoreProps;
+   sig->f_info[sig->f_count].type = type;
+   sig->f_info[sig->f_count].feature_offset = -1;
+   FuncSetProp(&(sig->f_info[sig->f_count]), FPTypeFixed);
+
    sig->alpha_ranks_valid = false;
 
    return sig->f_count;
@@ -649,9 +882,9 @@ void SigPrint(FILE* out, Sig_p sig)
 {
    FunCode i;
 
-   fprintf(out, "# Signature (%2ld symbols out of %2ld allocated):\n",
+   fprintf(out, COMCHAR" Signature (%2ld symbols out of %2ld allocated):\n",
            sig->f_count, sig->size);
-   fprintf(out, "#     -Symbol-    -Arity- -Encoding-\n");
+   fprintf(out, COMCHAR"     -Symbol-    -Arity- -Encoding-\n");
 
    for(i=1; i<=sig->f_count; i++)
    {
@@ -676,7 +909,7 @@ void SigPrintSpecial(FILE* out, Sig_p sig)
 {
    FunCode i;
 
-   fputs("# Special symbols:\n", out);
+   fputs(COMCHARRAW" Special symbols:\n", out);
    for(i=1; i<=sig->f_count; i++)
    {
       if(SigIsSpecial(sig, i))
@@ -707,17 +940,17 @@ void SigPrintACStatus(FILE* out, Sig_p sig)
    {
       if(SigQueryFuncProp(sig, i, FPIsAC))
       {
-         fprintf(out, "# %s is AC\n", sig->f_info[i].name);
+         fprintf(out, COMCHAR" %s is AC\n", sig->f_info[i].name);
          continue;
       }
       if(SigQueryFuncProp(sig, i, FPAssociative))
       {
-         fprintf(out, "# %s is associative\n", sig->f_info[i].name);
+         fprintf(out, COMCHAR" %s is associative\n", sig->f_info[i].name);
          continue;
       }
       if(SigQueryFuncProp(sig, i, FPCommutative))
       {
-         fprintf(out, "# %s is commutative\n", sig->f_info[i].name);
+         fprintf(out, COMCHAR" %s is commutative\n", sig->f_info[i].name);
          continue;
       }
    }
@@ -742,7 +975,7 @@ FunCode SigParseKnownOperator(Scanner_p in, Sig_p sig)
 {
    FunCode       res;
    int           line, column;
-   DStr_p        id, source_name, errpos;
+   DStr_p        id, source_name;
    StreamType    type;
 
    line = AktToken(in)->line;
@@ -757,14 +990,9 @@ FunCode SigParseKnownOperator(Scanner_p in, Sig_p sig)
 
    if(!res)
    {
-      errpos = DStrAlloc();
-
-      DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-      DStrAppendChar(errpos, ' ');
-      DStrAppendStr(errpos, DStrView(id));
-      DStrAppendStr(errpos, " undeclared!");
-      Error(DStrView(errpos), SYNTAX_ERROR);
-      DStrFree(errpos);
+      Error("%s %s undeclared", SYNTAX_ERROR,
+            PosRep(type, source_name, line, column),
+            DStrView(id));
    }
    DStrReleaseRef(source_name);
    DStrFree(id);
@@ -788,7 +1016,7 @@ FunCode SigParseKnownOperator(Scanner_p in, Sig_p sig)
 FunCode SigParseSymbolDeclaration(Scanner_p in, Sig_p sig, bool special_id)
 {
    int        arity, line, column;
-   DStr_p     id = DStrAlloc(), source_name, errpos;
+   DStr_p     id = DStrAlloc(), source_name;
    FunCode    res;
    StreamType type;
 
@@ -805,18 +1033,12 @@ FunCode SigParseSymbolDeclaration(Scanner_p in, Sig_p sig, bool special_id)
    res = SigInsertId(sig, DStrView(id), arity, special_id);
    if(!res)
    {
-      errpos = DStrAlloc();
-
-      DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-      DStrAppendChar(errpos, ' ');
-      DStrAppendStr(errpos, DStrView(id));
-      DStrAppendStr(errpos, " declared with arity ");
-      DStrAppendInt(errpos, (long)arity);
-      DStrAppendStr(errpos, " but registered with arity ");
-      DStrAppendInt(errpos,
-                    (long)SigFindArity(sig, SigFindFCode(sig, DStrView(id))));
-      Error(DStrView(errpos), SYNTAX_ERROR);
-      DStrFree(errpos);
+      Error("%s %s declared with arity %d but registered with arity %d",
+            SYNTAX_ERROR,
+            PosRep(type, source_name, line, column),
+            DStrView(id),
+            arity,
+            SigFindArity(sig, SigFindFCode(sig, DStrView(id))));
    }
    DStrReleaseRef(source_name);
    DStrFree(id);
@@ -1120,20 +1342,20 @@ int SigAddSymbolArities(Sig_p sig, PDArray_p distrib, bool predicates,
 //
 /----------------------------------------------------------------------*/
 
-long SigCollectSortConsts(Sig_p sig, SortType sort, PStack_p res)
+long SigCollectSortConsts(Sig_p sig, Type_p sort, PStack_p res)
 {
    FunCode   i;
    long      rescount = 0;
-   SortType  f_sort;
+   Type_p    f_sort;
 
    for(i = sig->internal_symbols+1; i<=sig->f_count; i++)
    {
       if(SigFindArity((sig), i) == 0)
       {
-         f_sort = STIndividuals;
+         f_sort = sig->type_bank->i_type;
          if(sig->f_info[i].type)
          {
-            f_sort = sig->f_info[i].type->domain_sort;
+            f_sort = sig->f_info[i].type;
          }
          if(f_sort==sort)
          {
@@ -1212,43 +1434,45 @@ FunCode SigGetOtherEqnCode(Sig_p sig, FunCode f_code)
 }
 
 
-
 /*-----------------------------------------------------------------------
 //
-// Function: SigGetNewSkolemCode()
+// Function: SigCetNewFCode()
 //
-//   Return a new skolem symbol with arity n. The symbol will be of
-//   the form esk<count>_<ar>, and is guaranteed to be new to sig.
+//   Return an fcode for a new identifier (based on prefix) with the
+//   given arity and properties. The symbol is guaranteed to be new to
+//   sig.
 //
-// Global Variables: -
+// Global Variables:
 //
-// Side Effects    : Extends signature
+// Side Effects    :
 //
 /----------------------------------------------------------------------*/
 
-FunCode SigGetNewSkolemCode(Sig_p sig, int arity)
+FunCode SigGetNewFCode(Sig_p sig, int arity, char *prefix,
+                       long *counter, FunctionProperties props)
 {
    FunCode res;
-   char    new_symbol[24];
+   char    new_symbol[48];
 
-   sig->skolem_count++;
-   sprintf(new_symbol,"esk%ld_%d",sig->skolem_count,arity);
+   (*counter)++;
+   sprintf(new_symbol,"%s%ld_%d", prefix, *counter, arity);
    while(SigFindFCode(sig,new_symbol))
    {
-      sig->skolem_count++;
-      sprintf(new_symbol,"esk%ld_%d",sig->skolem_count,arity);
+      (*counter)++;
+      sprintf(new_symbol,"esk%ld_%d", *counter, arity);
    }
    res = SigInsertId(sig, new_symbol, arity, false);
+   SigSetFuncProp(sig, res, props);
    return res;
 }
 
 
 /*-----------------------------------------------------------------------
 //
-// Function: SigGetNewPredicateCode()
+// Function: SigGetNewTypedSkolem()
 //
-//   Return a new predicate symbol with arity n. The symbol will be of
-//   the form epred<count>_<ar>, and is guaranteed to be new to sig.
+//   Return a new typed Skolem symbol based on the type of
+//   given free variables and return type.
 //
 // Global Variables: -
 //
@@ -1256,20 +1480,22 @@ FunCode SigGetNewSkolemCode(Sig_p sig, int arity)
 //
 /----------------------------------------------------------------------*/
 
-FunCode SigGetNewPredicateCode(Sig_p sig, int arity)
+FunCode SigGetNewTypedSkolem(Sig_p sig, Type_p* args, int num_args, Type_p ret_type)
 {
-   FunCode res;
-   char    new_symbol[26];
-
-   sig->newpred_count++;
-   sprintf(new_symbol,"epred%ld_%d",sig->newpred_count,arity);
-   while(SigFindFCode(sig,new_symbol))
+   Type_p sk_type =
+      TypeBankInsertTypeShared(sig->type_bank,
+                               ArrowTypeFlattened(args, num_args, ret_type));
+   int max_arity = TypeGetMaxArity(sk_type);
+   FunCode res = SigGetNewSkolemCode(sig, max_arity);
+   SigDeclareType(sig,res,sk_type);
+   if (UNLIKELY(TypeIsPredicate(sk_type)))
    {
-      sig->newpred_count++;
-      sprintf(new_symbol,"epred%ld_%d",sig->newpred_count,arity);
+      SigDeclareIsPredicate(sig, res);
    }
-   res = SigInsertId(sig, new_symbol, arity, false);
-
+   else
+   {
+      SigDeclareIsFunction(sig, res);
+   }
    return res;
 }
 
@@ -1295,27 +1521,27 @@ void SigDeclareType(Sig_p sig, FunCode f, Type_p type)
    if(fun->type)
    {
       /* type already declared, check it's the same */
-      if(!TypeEqual(fun->type, type))
+      if(fun->type != type)
       {
          if(SigIsFixedType(sig, f))
          {
             if(Verbose>=3)
             {
-               fprintf(stderr, "# Type conflict for %s between ",
+               fprintf(stderr, COMCHAR" Type conflict for %s between ",
                        SigFindName(sig, f));
-               TypePrintTSTP(stderr, sig->type_table, fun->type);
+               TypePrintTSTP(stderr, sig->type_bank, fun->type);
                fprintf(stderr, " and ");
-               TypePrintTSTP(stderr, sig->type_table, type);
+               TypePrintTSTP(stderr, sig->type_bank, type);
                fprintf(stderr, "\n");
             }
-            Error("type error", INPUT_SEMANTIC_ERROR);
+            Error("type error", TYPE_ERROR);
          }
          else
          {
             if(Verbose >= 2)
             {
-               fprintf(stderr, "# type re-declaration %s: ", SigFindName(sig, f));
-               TypePrintTSTP(stderr, sig->type_table, type);
+               fprintf(stderr, COMCHAR" type re-declaration %s: ", SigFindName(sig, f));
+               TypePrintTSTP(stderr, sig->type_bank, type);
                fprintf(stderr, "\n");
             }
             fun->type = type;
@@ -1326,8 +1552,8 @@ void SigDeclareType(Sig_p sig, FunCode f, Type_p type)
    {
       if(Verbose >= 2)
       {
-         fprintf(stderr, "# type declaration %s: ", SigFindName(sig, f));
-         TypePrintTSTP(stderr, sig->type_table, type);
+         fprintf(stderr, COMCHAR" type declaration %s: ", SigFindName(sig, f));
+         TypePrintTSTP(stderr, sig->type_bank, type);
          fprintf(stderr, "\n");
       }
       fun->type = type;
@@ -1349,8 +1575,11 @@ void SigDeclareType(Sig_p sig, FunCode f, Type_p type)
 
 void SigDeclareFinalType(Sig_p sig, FunCode f_code, Type_p type)
 {
-   SigDeclareType(sig, f_code, type);
-   SigFixType(sig, f_code);
+   if(!SigIsPolymorphic(sig, f_code))
+   {
+      SigDeclareType(sig, f_code, type);
+      SigFixType(sig, f_code);
+   }
 }
 
 
@@ -1377,12 +1606,14 @@ void SigDeclareIsFunction(Sig_p sig, FunCode f_code)
    }
 
    type = SigGetType(sig, f_code);
-   assert(type->domain_sort != STNoSort);
+   assert(type);
 
    /* must update type */
-   if(type->domain_sort == STBool)
+   if(TypeIsBool(type))
    {
-      new_type = TypeCopyWithReturn(sig->type_table, type, SigDefaultSort(sig));
+      new_type = TypeChangeReturnType(sig->type_bank, type, SigDefaultSort(sig));
+      assert(new_type->type_uid != INVALID_TYPE_UID);
+
       SigDeclareFinalType(sig, f_code, new_type);
    }
    else
@@ -1390,7 +1621,6 @@ void SigDeclareIsFunction(Sig_p sig, FunCode f_code)
       SigFixType(sig, f_code);
    }
 }
-
 
 /*-----------------------------------------------------------------------
 //
@@ -1413,12 +1643,12 @@ void SigDeclareIsPredicate(Sig_p sig, FunCode f_code)
    }
 
    type = SigGetType(sig, f_code);
-   assert(type->domain_sort != STNoSort);
+   assert(type);
 
    /* must update type */
-   if(type->domain_sort != STBool)
+   if(!TypeIsBool(type))
    {
-      new_type = TypeCopyWithReturn(sig->type_table, type, STBool);
+      new_type = TypeChangeReturnType(sig->type_bank, type, sig->type_bank->bool_type);
       SigDeclareFinalType(sig, f_code, new_type);
    }
    else
@@ -1426,7 +1656,6 @@ void SigDeclareIsPredicate(Sig_p sig, FunCode f_code)
       SigFixType(sig, f_code);
    }
 }
-
 
 /*-----------------------------------------------------------------------
 //
@@ -1455,24 +1684,23 @@ void SigPrintTypes(FILE* out, Sig_p sig)
 
       fun = &sig->f_info[i];
       fprintf(out, "%s:", fun->name);
+      fflush(out);
       if (!fun->type)
       {
          fputs("<no type>", out);
       }
       else
       {
-         TypePrintTSTP(out, sig->type_table, fun->type);
+         TypePrintTSTP(out, sig->type_bank, fun->type);
       }
    }
 }
-
 
 /*-----------------------------------------------------------------------
 //
 // Function: SigPrintTypeDeclsTSTP()
 //
-//   Print TPTP-3 type declarations for all real symbols.
-//
+//   Print TPTP-3 type declarations for all real symbols in sig.
 //
 // Global Variables: -
 //
@@ -1484,20 +1712,54 @@ void SigPrintTypeDeclsTSTP(FILE* out, Sig_p sig)
 {
    FunCode i;
    Func_p fun;
+   const char* tag = problemType == PROBLEM_HO ? "thf" : "tff";
 
    for(i=sig->internal_symbols+1; i <= sig->f_count; i++)
    {
-      fun = &sig->f_info[i];
-      if (fun->type)
+      fun = &(sig->f_info[i]);
+      if (fun->type /*&& !TypeIsUntyped(fun->type)*/)
       {
-         fprintf(out, "tff(decl_%ld, type, %s: ", i, fun->name);
-         TypePrintTSTP(out, sig->type_table, fun->type);
+         fprintf(out, "%s(decl_%ld, type, %s: ", tag, i, fun->name);
+         TypePrintTSTP(out, sig->type_bank, fun->type);
          fprintf(out, ").\n");
       }
    }
 }
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: SigPrintTypeDeclsTSTPSelective()
+//
+//   Print TPTP-3 type declarations for the symbols in sig that are
+//   also in symbols.
+//
+// Global Variables: -
+//
+// Side Effects    : IO on the file descriptor
+//
+/----------------------------------------------------------------------*/
+
+void SigPrintTypeDeclsTSTPSelective(FILE* out, Sig_p sig, NumTree_p *symbols)
+{
+   FunCode i;
+   Func_p fun;
+   const char* tag = problemType == PROBLEM_HO ? "thf" : "tff";
+
+   for(i=sig->internal_symbols+1; i <= sig->f_count; i++)
+   {
+      if(NumTreeFind(symbols,i))
+      {
+         fun = &sig->f_info[i];
+         if (fun->type /*&& !TypeIsUntyped(fun->type)*/)
+         {
+            fprintf(out, "%s(decl_%ld, type, %s: ", tag, i, fun->pname);
+            TypePrintTSTP(out, sig->type_bank, fun->type);
+            fprintf(out, ").\n");
+         }
+      }
+   }
+}
 
 
 /*-----------------------------------------------------------------------
@@ -1505,7 +1767,7 @@ void SigPrintTypeDeclsTSTP(FILE* out, Sig_p sig)
 // Function: SigParseTFFTypeDeclaration()
 //
 //    Parses a type declaration, and update the signature if it is a
-//    symbol declaration (ignores type declarations)
+//    symbol declaration.
 //
 // Global Variables: -
 //
@@ -1515,42 +1777,66 @@ void SigPrintTypeDeclsTSTP(FILE* out, Sig_p sig)
 
 void SigParseTFFTypeDeclaration(Scanner_p in, Sig_p sig)
 {
-   DStr_p id;
+   DStr_p id, source_name;
    FuncSymbType symbtype;
    FunCode f;
    Type_p type;
    bool within_paren = false;
+   StreamType type_stream;
+   long line, column;
 
    id = DStrAlloc();
-
    if(TestInpTok(in, OpenBracket))
    {
       NextToken(in);
       within_paren = true;
    }
-
    /* parse symbol */
+   source_name = DStrGetRef(AktToken(in)->source);
+   type_stream = AktToken(in)->stream_type;
+   line   = AktToken(in)->line;
+   column = AktToken(in)->column;
+
    symbtype = FuncSymbParse(in, id);
-   if(symbtype == FSIdentVar || symbtype == FSNone)
+
+   if(symbtype != FSIdentFreeFun
+      && symbtype != FSIdentInterpreted
+      && symbtype != FSIdentObject)
    {
-      Error("expected symbol in type declaration", OTHER_ERROR);
+      Error("%s Type name expected in type declaration, but got %s",
+            SYNTAX_ERROR,
+            PosRep(type_stream, source_name, line, column),
+            DStrView(id));
    }
+   DStrReleaseRef(source_name);
 
    /* parse type */
    AcceptInpTok(in, Colon);
-   type = TypeParseTSTP(in, sig->type_table);
+   type = TypeBankParseType(in, sig->type_bank);
 
    if(within_paren)
    {
       AcceptInpTok(in, CloseBracket);
    }
 
-   /* we only keep declarations of symbols, not declaration of types */
-   if(type->domain_sort != STKind)
+   if(!TypeIsTypeConstructor(type))
    {
-      f = SigInsertId(sig, DStrView(id), type->arity, false);
+      int arity = TypeIsArrow(type) ? type->arity - 1 : 0;
+      f = SigInsertId(sig, DStrView(id), arity, false);
+
       SigDeclareType(sig, f, type);
       SigFixType(sig, f);
+   }
+   else
+   {
+      if(TypeIsArrow(type))
+      {
+         TypeBankDefineTypeConstructor(sig->type_bank, DStrView(id), type->arity-1);
+      }
+      else
+      {
+         TypeBankDefineSimpleSort(sig->type_bank, DStrView(id));
+      }
    }
 
    DStrFree(id);
@@ -1583,6 +1869,61 @@ bool SigHasUnimplementedInterpretedSymbols(Sig_p sig)
    return false;
 }
 
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigFCodesCollectTypes()
+//
+//   Collect all types of symbols in fcodes (and their proper subtypes
+//   in the first-order sense) into types.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+long SigFCodesCollectTypes(Sig_p sig, NumTree_p fcodes, PTree_p *types)
+{
+   long res = 0;
+   PStack_p to_process = PStackAlloc(), iter;
+   NumTree_p handle;
+   Type_p type;
+
+   iter = NumTreeTraverseInit(fcodes);
+   while((handle = NumTreeTraverseNext(iter)))
+   {
+      type = SigGetType(sig, handle->key);
+      //printf(COMCHAR" Symbol %ld = %s has type %p\n", handle->key,
+      //SigFindName(sig, handle->key), type);
+      if(type)
+      {
+         PStackPushP(to_process, type);
+      }
+   }
+   NumTreeTraverseExit(iter);
+
+   while(!PStackEmpty(to_process))
+   {
+      type = PStackPopP(to_process);
+      if(!PTreeFind(types, type))
+      {
+         res++;
+         PTreeStore(types, type);
+         for(int i=0; i<type->arity; i++)
+         {
+            PStackPushP(to_process, type->args[i]);
+         }
+      }
+   }
+   PTreeTraverseExit(to_process);
+   return res;
+}
+
+
+
+
 /*-----------------------------------------------------------------------
 //
 // Function: SigUpdateFeatureOffset()
@@ -1612,6 +1953,233 @@ void SigUpdateFeatureOffset(Sig_p sig, FunCode f)
    {
       sig->f_info[f].feature_offset = feature_arity;
    }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigGetTypedApp()
+//
+//    Gets the symbol that corresponds term application of type
+//    (arg1 * arg2) > ret. This roughly corresponds to higher-order
+//    type (t1 -> t2) -> t1 -> t2, so the invariant is arg1 == t1 -> t2,
+//    arg2 == t1, ret = t2.
+//
+// Global Variables: -
+//
+// Side Effects    : As above
+//
+/----------------------------------------------------------------------*/
+
+FunCode SigGetTypedApp(Sig_p sig, Type_p arg1, Type_p arg2, Type_p ret)
+{
+   DStr_p typed_app_name = DStrAlloc();
+
+   DStrAppendStr(typed_app_name, "app_");
+   DStrAppendInt(typed_app_name, arg1->type_uid);
+   DStrAppendChar(typed_app_name, '_');
+   DStrAppendInt(typed_app_name, arg2->type_uid);
+   DStrAppendChar(typed_app_name, '_');
+   DStrAppendInt(typed_app_name, ret->type_uid);
+
+
+   Type_p* arr = TypeArgArrayAlloc(3);
+   arr[0] = arg1;
+   arr[1] = arg2;
+   arr[2] = ret;
+
+   Type_p app_type = AllocArrowType(3, arr);
+
+   FunCode ret_fcode = SigInsertId(sig, DStrView(typed_app_name), 2, false);
+   if(!sig->f_info[ret_fcode].type)
+   {
+      sig->f_info[ret_fcode].type = app_type;
+   }
+   else
+   {
+      TypeFree(app_type);
+   }
+   SigSetFuncProp(sig, ret_fcode, FPTypedApplication);
+
+   DStrFree(typed_app_name);
+
+   return ret_fcode;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigPrintAppEncodedDecls()
+//
+//    Prints type declarations that correspond to app-encoded terms.
+//
+// Global Variables: -
+//
+// Side Effects    : As above
+//
+/----------------------------------------------------------------------*/
+
+void SigPrintAppEncodedDecls(FILE* out, Sig_p sig)
+{
+   for(FunCode i=sig->internal_symbols+1; i <= sig->f_count; i++)
+   {
+      fprintf(out, "tff(symboltypedecl%ld, type, %s: ",
+                      (i+1)-sig->internal_symbols, SigFindName(sig, i));
+      if (SigQueryFuncProp(sig, i, FPTypedApplication))
+      {
+         Type_p t = SigGetType(sig, i);
+         DStr_p left = TypeAppEncodedName(t->args[0]);
+         DStr_p right = TypeAppEncodedName(t->args[1]);
+         DStr_p ret = TypeAppEncodedName(t->args[2]);
+
+
+         fprintf(out, "(%s * %s) > %s",
+                         DStrView(left), DStrView(right), DStrView(ret));
+
+         DStrFree(left);
+         DStrFree(right);
+         DStrFree(ret);
+      }
+      else
+      {
+         Type_p t = SigGetType(sig, i);
+         DStr_p typename = TypeAppEncodedName(t);
+
+         fprintf(out, "%s", DStrView(typename));
+      }
+      fprintf(out, ").\n");
+   }
+
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigSymbolUnifiesWithVar()
+//
+//   Checks whether f_code can be unified with a variable. In HO
+//   case variable unifies with any function code; in FOOL case
+//   variable unifies with $true, $false and non-predicate symbols.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool SigSymbolUnifiesWithVar(Sig_p sig, FunCode f_code)
+{
+   assert(sig);
+   assert(f_code);
+
+   return problemType == PROBLEM_HO ||
+          f_code == SIG_TRUE_CODE || f_code == SIG_FALSE_CODE ||
+          f_code != SIG_DB_LAMBDA_CODE ||
+          f_code <= 0 ||
+          !SigIsPredicate(sig,f_code);
+}
+
+#define TMP_LET_ID (-1)
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigEnterLetScope()
+//
+//   Enters a new scope in which the symbols from type decls will
+//   override the ones already present in the signature
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SigEnterLetScope(Sig_p sig, PStack_p type_decls)
+{
+   PStack_p scope = PStackAlloc();
+   PStackPushP(sig->let_scopes, scope);
+
+   for(PStackPointer i=1; i<PStackGetSP(type_decls); i += 2)
+   {
+      FunCode id = PStackElementInt(type_decls, i);
+      char* name = SigFindName(sig, id);
+
+      FunCode old_id = SigFindFCode(sig, name);
+      if(old_id)
+      {
+         PStackPushInt(scope, old_id);
+         PStackPushP(scope, name);
+
+         StrTree_p node = StrTreeFind(&(sig->f_index), name);
+         node->val1.i_val = id;
+      }
+      else
+      {
+         PStackPushInt(scope, TMP_LET_ID);
+         PStackPushP(scope, name);
+
+         IntOrP id_tree = {.i_val = id}, dummy = {.i_val = 0};
+
+         StrTreeStore(&(sig->f_index), name, id_tree, dummy);
+      }
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigExitLetScope()
+//
+//   Enters a new scope in which the symbols from type decls will
+//   override the ones already present in the signature
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+void SigExitLetScope(Sig_p sig)
+{
+   PStack_p scope = PStackPopP(sig->let_scopes);
+
+   while(!PStackEmpty(scope))
+   {
+      char* name = PStackPopP(scope);
+      FunCode id = PStackPopInt(scope);
+
+      if(id != TMP_LET_ID)
+      {
+         StrTree_p node = StrTreeFind(&(sig->f_index), name);
+         node->val1.i_val = id;
+      }
+      else
+      {
+         StrTreeDeleteEntry(&(sig->f_index), name);
+      }
+
+   }
+   PStackFree(scope);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: SigHasChoiceSym()
+//
+//   Count number of symbols with a given arity. If predictates is
+//   true, count predicates, otherwise count function symbols.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+bool SigHasChoiceSym(Sig_p sig)
+{
+   FunCode i;
+
+   for(i=sig->internal_symbols+1;
+       i<=sig->f_count && !IsChoiceType(SigGetType(sig, i));
+       i++)
+   {}
+   return i<=sig->f_count;
 }
 
 

@@ -56,7 +56,7 @@ long term_collect_into_terms(Term_p t, PTree_p *terms)
    long res = 0;
    int  i;
 
-   if(TermIsVar(t))
+   if(TermIsFreeVar(t))
    {
       return res;
    }
@@ -87,7 +87,7 @@ long term_collect_into_terms2(Term_p t, PTree_p *terms, PTree_p *natoms)
    long res = 0;
    int  i;
 
-   if(TermIsVar(t))
+   if(TermIsFreeVar(t))
    {
       return res;
    }
@@ -174,18 +174,21 @@ long term_collect_into_terms_pos(Term_p t, CompactPos pos, PStack_p terms)
    long res = 0;
    int  i;
 
-   if(TermIsVar(t))
+   if(TermIsFreeVar(t))
    {
       return res;
    }
    PStackPushP(terms, t);
    PStackPushInt(terms, pos);
    res++;
-   pos += DEFAULT_FWEIGHT;
-   for(i=0; i<t->arity; i++)
+   pos += DEFAULT_FWEIGHT*(TermIsPhonyApp(t) ? 0 : 1);
+   if(!TermIsLambda(t))
    {
-      res += term_collect_into_terms_pos(t->args[i], pos, terms);
-      pos += TermStandardWeight(t->args[i]);
+      for(i=0; i<t->arity; i++)
+      {
+         res += term_collect_into_terms_pos(t->args[i], pos, terms);
+         pos += TermStandardWeight(t->args[i]);
+      }
    }
    return res;
 }
@@ -210,21 +213,24 @@ long term_collect_into_terms_pos2(Term_p t, CompactPos pos,
    long res = 0;
    int  i;
 
-   if(TermIsVar(t))
+   if(TermIsFreeVar(t))
    {
       return res;
    }
    PStackPushP(natoms, t);
    PStackPushInt(natoms, pos);
    res++;
-   pos += DEFAULT_FWEIGHT;
-   for(i=0; i<t->arity; i++)
+   pos += DEFAULT_FWEIGHT*(TermIsPhonyApp(t) ? 0 : 1);
+   if(!TermIsLambda(t))
    {
-      /* It's term_collect_into_terms_pos() on purpose - subterm need
-         to be indexed in the normal index for equational inferences!
-      */
-      res += term_collect_into_terms_pos(t->args[i], pos, terms);
-      pos += TermStandardWeight(t->args[i]);
+      for(i=0; i<t->arity; i++)
+      {
+         /* It's term_collect_into_terms_pos() on purpose - subterm need
+            to be indexed in the normal index for equational inferences!
+         */
+         res += term_collect_into_terms_pos(t->args[i], pos, terms);
+         pos += TermStandardWeight(t->args[i]);
+      }
    }
    return res;
 }
@@ -766,7 +772,7 @@ void OverlapIndexFPLeafPrint(FILE* out, PStack_p stack, FPTree_p leaf)
 {
    PStack_p iter = PStackAlloc();
 
-   fprintf(out, "# ");
+   fprintf(out, COMCHAR" ");
    PStackPrintInt(out, "%4ld.", stack);
    fprintf(out, ":%ld terms\n", PObjTreeNodes(leaf->payload));
    OverlapIndexSubtermTreePrint(out, leaf->payload);
@@ -929,5 +935,3 @@ void OverlapIndexDeleteIntoClause2(OverlapIndex_p tindex,
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-

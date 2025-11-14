@@ -1,14 +1,147 @@
-This history list describes the major differences between versions of
-the E equational theorem prover.
+This history describes the major differences between versions of the E
+equational theorem prover.
+
+Version 3.2.5 -> 3.3.0 Countess Grey
+
+- Some beautification
+- Debugged problems with axiom filtering
+- Changed default comment character  from # to %. Use
+  'configure --unix-comments' to restore the old behaviour.
+
+Version 3.1.0 -> 3.2.5 Puttabong Moondrop
+
+- Added support for $distinct
+- Disabled -xAuto and cut out most of the relics of the old auto-mode
+  stuff
+- Added option to select one of the built-in strategies
+- Took out old clausifier
+- Updated several options
+- Debugged some higher-order problems
+
+Version 3.0.03 -> 3.1.0
+
+- Added disequality decomposition inference
+- Fixed various bugs (e.g. in local rewriting)
+- Added support for additional statistics
+- Enabled printout of all built-in search strategies
+
+
+Version 3.0 ->3.0.03 Shangri-La
+
+- Fixed bug in activating clause selection heuristics
+- Fixed several bugs in the higher-order module, mostly related to the
+  difference between shared and unshared terms. This will need further
+  work to catch all corner cases.
+- Fixed several minor memory leaks and simplified management of parsed
+  strings with the clb_permastrings module.
+
+Version 3.0 (pre-release) ->3.0 Shangri-La
+
+- Fixed various bugs in the HO preprocessor
+- Fixed various bugs in the HO reasoner
+- Improved the multicore scheduler
+
+Version 2.6 ->3.0 Shangri-La (pe-release)
+
+- New option --fw-subsumption-aggressive.
+- Fixed bug in negative unit subsumption.
+- Added new DAG-based evaluation functions
+- Fixed status for incomplete literal weight functions
+- Added support for UTF-8 in Strings and single-quoted symbols.
+- Added multicore scheduler and schedule generation
+- Replaced auto-mode code by new symbolic auto-mode
+- Various minor improvements
+- Added support for full (monomorphic) higher-order reasoning (PV)
+
+
+Version 2.5 -> 2.6 Floral Guranse
+
+- Much improved algorithm for finding maximal literals in long clauses
+- Much improved algorithm for identifying dual (conflicting) literals
+  in long clauses
+- Added max literal limit for full equational tautology check (we
+  should now really replace that with a congruence closure based
+  approach!)
+- Added DAGWeight() evaluation function (symbol-counts shared terms
+  only once, with different options for sharing regions (terms,
+  literals, clauses)
+- Improved support for THF: E can now parse most of TH0 syntax
+- (notable exceptions are symbols !!, ?? and @+), including lambdas.
+  Note that on the reasoning side, E still does not support any
+  advanced lambda reasoning, as lambdas are simply lifted and after
+  parsing E is not aware of them.
+- Improved support for TFX: E now supports $let and $ite expressions.
 
 
 
-Version 2.0 ->
+Version 2.4 -> 2.5 Avongrove
 
-- Add type output for CNFed TFFs
+- Clausal problems are now classified before equational definitions
+  expansion, which moves equational definition expansion under control
+  auf the automatic modes)
+- Strong rewrite (optionally instantiating unbound variables of the
+  right hand side of equations considered for rewriting) has neem
+  fixed and updeted to the sorted case.
+- An improvement in strategy scheduling will now aovid repetition of
+  the same strategy in cases where the data does not change from one
+  level to the next, allowing for meaningful deeper schedules.
+- New automatic modes
+- Added variants to symbol precedence schemes (prefer/defer
+  skolems/defined symbols/axiom-symbols/conjecture symbols).
+
+
+Version 2.3 -> 2.4 Sandakphu
+
+- Added random clause "evaluation"
+- Added Diversity-based clause evaluation
+- Added (simplified) transfinite orderings for literal comparision
+- New automatic modes
+- Support for CASC-27 LTB (with various alternative formalisations per
+  problem)
+- Slightly finer classificarion of problems (for improved UEQ
+  performance)
+
+Version 2.3pre -> 2.3 Gielle
+
+- Made clausification more robust for extreme examples
+
+Version 2.2 -> 2.3pre Gielle
+
+- Merged support for lambda-free higher-order logic.
+- Improved fingerprint indexing by excluding one more subcase for
+  finding instances
+
+Version 2.1 -> 2.2 Thurbo Moonlight
+
+- Prover now always builds internal proof object (--proof-object only
+  controls output)
+- As a result, E can now detect ContradictoryAxioms if the proof state
+  is unsatisfiable even without the conjecture.
+- Moved from eager to lazy orphan deletion. If you don't know what
+  this means: It's much cooler and simpler.
+- Fixed and simplified processing of unprocessed clauses
+- Refactored PicoSAT integration - PicoSAT is now linked into E
+  proper, and used via its API. We are back to a single binary
+  executable with no dependencies.
+- Prover now enforces that fof, tff and tcf formulas are closed (no
+  free variables allowed)
+- Fixed condensation (somewhat).
+- New automatic modes (but with very few current test results)
+
+
+Version 2.0 -> 2.1 Maharani Hills
+
+- Added type output for CNFed TFFs
 - Added tcf sublanguage for clause-form TFFs
-- Combined consequtive applications of the same quantifier into a
+- Combined consecutive applications of the same quantifier into a
   single quantifier
+- Improved stability and performance on TFF problems
+- Changed internal workflow of unprocessed clauses so that they can be
+  batch-evaluated (e.g. by a Deep Neural Network).
+- Added PicoSAT and the ability to use PicoSAT as a SAT terminator
+- Added support for flexible-arity derivation operations
+- Removed obsolete eproof-scripts. Use --proof-object to generate a
+  checkable proof.
 
 Version 1.9.1 -> 2.0 Turzum
 
@@ -44,7 +177,7 @@ Version 1.9pre016 -> 1.9 Sourenee
 - Fixed Auto-SInE to never SInE if there is no seed to SInE on
 - Added output of proof graphs in GraphViz/dot format (coloured, too!)
 - Added derivation output for CNFization
-- Fiexed minor bug in proof output
+- Fixed minor bug in proof output
 
 
 Version 1.8 -> 1.9pre016

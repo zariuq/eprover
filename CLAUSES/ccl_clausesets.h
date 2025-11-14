@@ -149,8 +149,11 @@ void        EqAxiomsPrint(FILE* out, Sig_p sig, bool single_subst);
 
 void        ClauseSetAddSymbolDistribution(ClauseSet_p set, long
                                            *dist_array);
+void        ClauseSetAddTypeDistribution(ClauseSet_p set, long *type_array);
 void        ClauseSetAddConjSymbolDistribution(ClauseSet_p set,
                                                long *dist_array);
+void        ClauseSetAddAxiomSymbolDistribution(ClauseSet_p set,
+                                                long *dist_array);
 
 void        ClauseSetComputeFunctionRanks(ClauseSet_p set, long
                  *rank_array, long* count);
@@ -184,9 +187,9 @@ long         ClauseSetPushClauses(PStack_p stack, ClauseSet_p set);
 void         ClauseSetDefaultWeighClauses(ClauseSet_p set);
 
 long         ClauseSetCountConjectures(ClauseSet_p set, long* hypos);
+int          ClauseConjectureOrder(ClauseSet_p set);
 
 bool         ClauseSetIsUntyped(ClauseSet_p set);
-
 #endif
 
 /*---------------------------------------------------------------------*/

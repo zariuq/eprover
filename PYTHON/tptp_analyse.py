@@ -5,7 +5,7 @@ tptp_analyse.py 0.1
 
 Usage: tptp_analyse.py [options] <prob_file> ...
 
-Parse a list of TPTP file name occurances and File lines and generate
+Parse a list of TPTP file name occurrences and File lines and generate
 an overview of which problem is in which version of TPTP.
 
 Options:
@@ -246,7 +246,7 @@ if __name__ == '__main__':
     parse_data = None
     
     
-    opts, args = getopt.gnu_getopt(sys.argv[1:], "hvs:", ["Verbose"])    
+    opts, args = getopt.gnu_getopt(sys.argv[1:], "hvs:", ["verbose"])    
     
     for option, optarg in opts:
         if option == "-h":

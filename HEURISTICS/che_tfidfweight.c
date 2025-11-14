@@ -1,22 +1,51 @@
 /*-----------------------------------------------------------------------
 
-File  : che_tfidfweight.c
+  File  : che_tfidfweight.c
 
-Author: could be anyone
+  Author: Stephan Schulz, yan
 
-Contents
+  Contents
  
-  Auto generated. Your comment goes here ;-).
+  Iplementation of conjecture frequency weight (TfIdf) from [CICM'16/Sec.3].
+  
+  Syntax
+   
+  ConjectureTermTfIdfWeight(
+   prio,      // priority function
+   varnorm,   // variable normalization:
+              // 0: universal variable, 
+              // 1: alhpa normalization
+   relterm,   // related terms: 
+              // 0: conjecture terms, 
+              // 1: conjecture subterms, 
+              // 2: conjecture subterms and top-level generalizations,
+              // 3: conjecture subterms and subterm generalizations. 
+   update,    // update documents with every generated clause:
+              // 0: no (use axioms only)
+              // 1: yes
+   tf_mult,   // term frequency multiplier (float)
+              // (set to 0 to use Idf only, set to 1 for default Tf/Idf)
+   ext_style, // term extension style:
+              // 0: apply to literals and sum
+              // 1: apply to all subterms and sum
+              // 2: take the max of all subterms
+   maxtm,     // maximal term multiplier (float)
+   maxlm,     // maximal literal multiplier (float)
+   poslm)     // positive literal multiplier (float)
 
-  Copyright 2016 by the author.
-  This code is released under the GNU General Public Licence.
-  See the file COPYING in the main directory for details.
+  References
+
+  [CICM'16]: Jan Jakubův and Josef Urban: "Extending E Prover with 
+    Similarity Based Clause Selection Strategies", CICM, 2016.
+    https://doi.org/10.1007/978-3-319-42547-4_11
+
+  Copyright 1998-2018 by the author.
+  This code is released under the GNU General Public Licence and
+  the GNU Lesser General Public License.
+  See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
-
-<1> Tue Mar  8 22:40:31 CET 2016
-    New
+  Created: Wed Nov  7 21:37:27 CET 2018
 
 -----------------------------------------------------------------------*/
 
@@ -79,7 +108,7 @@ static void tfidf_documents_add_subterms(
    while (!PStackEmpty(stack))
    {
       subterm = PStackPopP(stack);
-      if(TermIsVar(subterm)) {
+      if(TermIsFreeVar(subterm)) {
          continue;
       }
       tfidf_documents_add_term(
@@ -121,7 +150,7 @@ static void tfidf_init(TfIdfWeightParam_p data)
    }
 
    data->eval_bank = TBAlloc(data->ocb->sig);
-   data->documents = PDTreeAlloc();
+   data->documents = PDTreeAlloc(data->eval_bank);
    anchor = data->proofstate->axioms->anchor;
    for (clause=anchor->succ; clause!=anchor; clause=clause->succ)
    {
@@ -135,11 +164,8 @@ static void tfidf_init(TfIdfWeightParam_p data)
             data->var_norm,data->eval_bank->vars);
       }
    }
-   TBCountTermFreqs(data->eval_bank);
-#ifdef DEBUG_TERMWEIGHTS
-   TBDotBankFile("eval-init.dot",data->eval_bank);
-   PDTreeDotFile("documents.dot",data->documents,data->ocb->sig);
-#endif
+   
+   data->eval_freqs = TBCountTermFreqs(data->eval_bank);
 }
 
 static double tfidf_term_weight(Term_p term, TfIdfWeightParam_p data)
@@ -149,24 +175,19 @@ static double tfidf_term_weight(Term_p term, TfIdfWeightParam_p data)
    double idf, tfidf;
    Term_p norm, repr;
    PDTNode_p node;
+   NumTree_p cell;
 
    norm = TermCopyNormalizeVars(data->eval_bank->vars,term,data->var_norm);
-   repr = TBFindRec(data->eval_bank,norm);
-   tf = repr?(repr->freq):0;
+   repr = TBFindRepr(data->eval_bank,norm);
+   cell = repr ? NumTreeFind(&data->eval_freqs, repr->entry_no) : NULL;
+   tf = cell ? (cell->val1.i_val) : 0;
    tf = (data->tf_fact*(tf-1))+1; // make tf=1 when tf_fact=0 ("disable tf")
 
    node = PDTreeMatchPrefix(data->documents,norm,&matched,&remains);
    df = (remains==0)?node->ref_count:0;
 
    idf = log((1+data->documents->clause_count)/(1+df));
-   tfidf = tf*idf; // TODO: try idf only
-
-#ifdef DEBUG_TERMWEIGHTS
-   printf("   >>> ");
-   TermPrint(GlobalOut,norm,data->eval_bank->sig,DEREF_NEVER);
-   printf("   tf=%f df=%f idf=%f tfidf=%f count=%ld\n",tf,df,idf,tfidf,data->documents->clause_count);
-#endif
-
+   tfidf = tf*idf; 
    TermFree(norm);
 
    return 1/(1+tfidf);
@@ -176,6 +197,18 @@ static double tfidf_term_weight(Term_p term, TfIdfWeightParam_p data)
 /*                         Exported Functions                          */
 /*---------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------
+//
+// Function: TfIdfWeightParamAlloc()
+//
+//   Allocate new parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 TfIdfWeightParam_p TfIdfWeightParamAlloc(void)
 {
    TfIdfWeightParam_p res = TfIdfWeightParamCellAlloc();
@@ -183,18 +216,46 @@ TfIdfWeightParam_p TfIdfWeightParamAlloc(void)
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TfIdfWeightParamFree()
+//
+//   Free the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 void TfIdfWeightParamFree(TfIdfWeightParam_p junk)
 {
    if (junk->eval_bank) 
    {
-      TBFree(junk->eval_bank);
-      junk->eval_bank = NULL;
       PDTreeFree(junk->documents);
       junk->documents = NULL;
+      // hack to avoid assertion in TBFree: sig is freed later
+      junk->eval_bank->sig = NULL; 
+      TBFree(junk->eval_bank);
+      junk->eval_bank = NULL;
+      NumTreeFree(junk->eval_freqs);
+      junk->eval_freqs = NULL;
    }
    TfIdfWeightParamCellFree(junk);
 }
- 
+
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermTfIdfWeightParse()
+//
+//   Parse parameters from a scanner.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureTermTfIdfWeightParse(
    Scanner_p in,  
    OCB_p ocb, 
@@ -245,6 +306,18 @@ WFCB_p ConjectureTermTfIdfWeightParse(
       pos_multiplier);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermTfIdfWeightInit()
+//
+//   Initialize parameters cell and create WFCB.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 WFCB_p ConjectureTermTfIdfWeightInit(
    ClausePrioFun prio_fun, 
    OCB_p ocb,
@@ -266,6 +339,7 @@ WFCB_p ConjectureTermTfIdfWeightInit(
    data->var_norm    = var_norm;
    data->rel_terms   = rel_terms;
    data->update_docs = update_docs;
+   data->eval_freqs  = NULL;
    data->twe = TermWeightExtensionAlloc(
       max_term_multiplier,
       max_literal_multiplier,
@@ -281,34 +355,54 @@ WFCB_p ConjectureTermTfIdfWeightInit(
       data);
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermTfIdfWeightCompute()
+//
+//   Compute the clause weight.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
 double ConjectureTermTfIdfWeightCompute(void* data, Clause_p clause)
 {
+   double res;
    TfIdfWeightParam_p local;
-   double res = 1.0;
    
    local = data;
    local->init_fun(data);
-   return res;
 
-   //ClauseCondMarkMaximalTerms(local->ocb, clause);
-   //res = ClauseTermExtWeight(clause, local->twe);
-   //if (local->update_docs) {
-   //   tfidf_documents_add_clause(
-   //      local->documents,clause,local->var_norm,local->eval_bank->vars);
-   //}
+   ClauseCondMarkMaximalTerms(local->ocb, clause);
+   res = ClauseTermExtWeight(clause, local->twe);
+   if (local->update_docs) 
+   {
+      tfidf_documents_add_clause(
+         local->documents,clause,local->var_norm,local->eval_bank->vars);
+   }
 
-#ifdef DEBUG_TERMWEIGHTS
-   fprintf(GlobalOut, "=%.2f: ", res);
-   ClausePrint(GlobalOut, clause, true);
-   fprintf(GlobalOut, "\n");
-#endif
    return res;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: ConjectureTermTfIdfWeightExit()
+//
+//   Clean up the parameter cell.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
 void ConjectureTermTfIdfWeightExit(void* data)
 {
    TfIdfWeightParam_p junk = data;
-   
+  
+   TermWeightExtensionFree(junk->twe);
    TfIdfWeightParamFree(junk);
 }
 

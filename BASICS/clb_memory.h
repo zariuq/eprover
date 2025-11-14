@@ -30,8 +30,8 @@
 #include "clb_newmem.h"
 #else
 
-#include "clb_verbose.h"
-#include "clb_os_wrapper.h"
+#include <clb_verbose.h>
+#include <clb_os_wrapper.h>
 
 /*---------------------------------------------------------------------*/
 /*                    Data type declarations                           */
@@ -60,12 +60,12 @@ extern bool MemIsLow;
 extern Mem_p free_mem_list[]; /* Exported for use by inline
                                * functions/Macros */
 
-static __inline__ void* SizeMallocReal(size_t size);
-static __inline__ void  SizeFreeReal(void* junk, size_t size);
+static inline void* SizeMallocReal(size_t size);
+static inline void  SizeFreeReal(void* junk, size_t size);
 
 
 /* For estimating the real memory consumption of a data type - the
-   default may be way of for some memory managers, but should be
+   default may be way off for some memory managers, but should be
    reasonably ok for many situations. If CONSTANT_MEM_ESTIMATE is on,
    a very rough but machine-independent estimate is used. */
 
@@ -160,7 +160,7 @@ void MemFreeListPrint(FILE* out);
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void* SizeMallocReal(size_t size)
+static inline void* SizeMallocReal(size_t size)
 {
    Mem_p handle;
 
@@ -208,7 +208,7 @@ static __inline__ void* SizeMallocReal(size_t size)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void SizeFreeReal(void* junk, size_t size)
+static inline void SizeFreeReal(void* junk, size_t size)
 {
    assert(junk!=NULL);
 
@@ -221,7 +221,7 @@ static __inline__ void SizeFreeReal(void* junk, size_t size)
       ((Mem_p)junk)->next = free_mem_list[size];
       free_mem_list[size] = (Mem_p)junk;
       assert(free_mem_list[size]->test != MEM_FREE_PATTERN);
-      assert(free_mem_list[size]->test = MEM_FREE_PATTERN);
+      assert((free_mem_list[size]->test = MEM_FREE_PATTERN));
    }
    else
    {

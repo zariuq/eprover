@@ -59,38 +59,38 @@ typedef struct pstackcell
 #endif
 
 #define  PStackBaseAddress(stackarg) ((stackarg)->stack)
-static __inline__ PStack_p PStackAlloc(void);
-static __inline__ PStack_p PStackVarAlloc(long size);
-static __inline__ void     PStackFree(PStack_p junk);
-static __inline__ PStack_p PStackCopy(PStack_p stack);
+static inline PStack_p PStackAlloc(void);
+static inline PStack_p PStackVarAlloc(long size);
+static inline void     PStackFree(PStack_p junk);
+static inline PStack_p PStackCopy(PStack_p stack);
 #define  PStackEmpty(stack) ((stack)->current == 0)
-static __inline__ void     PStackReset(PStack_p stack);
+static inline void     PStackReset(PStack_p stack);
 
-static __inline__ void     PStackPushInt(PStack_p stack, long val);
-static __inline__ void     PStackPushP(PStack_p stack, void* val);
+static inline void     PStackPushInt(PStack_p stack, long val);
+static inline void     PStackPushP(PStack_p stack, void* val);
 #define  PStackGetSP(stack) ((stack)->current)
 #define  PStackGetTopSP(stack) ((stack)->current-1)
 
-static __inline__ IntOrP   PStackPop(PStack_p stack);
+static inline IntOrP   PStackPop(PStack_p stack);
 #define  PStackPopInt(stack) (PStackPop(stack).i_val)
 #define  PStackPopP(stack)   (PStackPop(stack).p_val)
-static __inline__ void     PStackDiscardTop(PStack_p stack);
+static inline void     PStackDiscardTop(PStack_p stack);
 
-static __inline__ IntOrP   PStackTop(PStack_p stack);
+static inline IntOrP   PStackTop(PStack_p stack);
 #define  PStackTopInt(stack) (PStackTop(stack).i_val)
 #define  PStackTopP(stack)   (PStackTop(stack).p_val)
 IntOrP*  PStackTopAddr(PStack_p stack);
 
-static __inline__ IntOrP   PStackBelowTop(PStack_p stack);
+static inline IntOrP   PStackBelowTop(PStack_p stack);
 #define  PStackBelowTopInt(stack) (PStackBelowTop(stack).i_val)
 #define  PStackBelowTopP(stack)   (PStackBelowTop(stack).p_val)
 
 
-static __inline__ IntOrP   PStackElement(PStack_p stack, PStackPointer pos);
+static inline IntOrP   PStackElement(PStack_p stack, PStackPointer pos);
 #define  PStackElementInt(stack,pos) (PStackElement(stack,pos).i_val)
 #define  PStackElementP(stack,pos) (PStackElement(stack,pos).p_val)
 
-static __inline__ IntOrP *PStackElementRef(PStack_p stack, PStackPointer pos);
+static inline IntOrP *PStackElementRef(PStack_p stack, PStackPointer pos);
 
 #define   PStackAssignP(stack, pos, value) \
           PStackElementRef((stack), (pos))->p_val = (value)
@@ -100,6 +100,9 @@ static __inline__ IntOrP *PStackElementRef(PStack_p stack, PStackPointer pos);
 void     PStackDiscardElement(PStack_p stack, PStackPointer i);
 
 void     PStackSort(PStack_p stack, ComparisonFunctionType cmpfun);
+PStackPointer PStackBinSearch(PStack_p stack, void* key, PStackPointer lower,
+                              PStackPointer upper, ComparisonFunctionType cmpfun);
+
 void     PStackMerge(PStack_p st1, PStack_p st2, PStack_p res,
                      ComparisonFunctionType cmpfun);
 
@@ -108,6 +111,7 @@ double   PStackComputeAverage(PStack_p stack, double *deviation);
 void     PStackPushStack(PStack_p target, PStack_p source);
 
 void     PStackPrintInt(FILE* out, char* format, PStack_p stack);
+void     PStackPrintP(FILE* out, char* format, PStack_p stack);
 
 void     PStackGrow(PStack_p stack);
 
@@ -128,7 +132,7 @@ void     PStackGrow(PStack_p stack);
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void push(PStack_p stack, IntOrP val)
+static inline void push(PStack_p stack, IntOrP val)
 {
    if(UNLIKELY(stack->current == stack->size))
    {
@@ -150,15 +154,16 @@ static __inline__ void push(PStack_p stack, IntOrP val)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ PStack_p PStackAlloc(void)
+static inline PStack_p PStackAlloc(void)
 {
    PStack_p handle;
 
    handle = PStackCellAlloc();
    handle->size = PSTACK_DEFAULT_SIZE;
    handle->current = 0;
-   handle->stack = SizeMalloc(handle->size * sizeof(IntOrP));
+   handle->stack = SizeMalloc(PSTACK_DEFAULT_SIZE * sizeof(IntOrP));
 
+   //printf("\nPStackAlloc: %p\n", handle);
    return handle;
 }
 
@@ -175,7 +180,7 @@ static __inline__ PStack_p PStackAlloc(void)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ PStack_p PStackVarAlloc(long size)
+static inline PStack_p PStackVarAlloc(long size)
 {
    PStack_p handle;
 
@@ -200,7 +205,7 @@ static __inline__ PStack_p PStackVarAlloc(long size)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void  PStackFree(PStack_p junk)
+static inline void  PStackFree(PStack_p junk)
 {
    assert(junk);
    assert(junk->stack);
@@ -224,7 +229,7 @@ static __inline__ void  PStackFree(PStack_p junk)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ PStack_p PStackCopy(PStack_p stack)
+static inline PStack_p PStackCopy(PStack_p stack)
 {
    PStack_p handle = PStackAlloc();
    PStackPointer i;
@@ -249,7 +254,7 @@ static __inline__ PStack_p PStackCopy(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void PStackReset(PStack_p stack)
+static inline void PStackReset(PStack_p stack)
 {
    stack->current = 0;
 }
@@ -266,7 +271,7 @@ static __inline__ void PStackReset(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void PStackPushInt(PStack_p stack, long val)
+static inline void PStackPushInt(PStack_p stack, long val)
 {
    IntOrP help;
    help.i_val = val;
@@ -286,7 +291,7 @@ static __inline__ void PStackPushInt(PStack_p stack, long val)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void PStackPushP(PStack_p stack, void* val)
+static inline void PStackPushP(PStack_p stack, void* val)
 {
    IntOrP help;
    help.p_val = val;
@@ -307,7 +312,7 @@ static __inline__ void PStackPushP(PStack_p stack, void* val)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ IntOrP PStackPop(PStack_p stack)
+static inline IntOrP PStackPop(PStack_p stack)
 {
    assert(stack->current);
 
@@ -328,7 +333,7 @@ static __inline__ IntOrP PStackPop(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ void PStackDiscardTop(PStack_p stack)
+static inline void PStackDiscardTop(PStack_p stack)
 {
    assert(stack->current);
 
@@ -348,7 +353,7 @@ static __inline__ void PStackDiscardTop(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ IntOrP PStackTop(PStack_p stack)
+static inline IntOrP PStackTop(PStack_p stack)
 {
    assert(stack->current);
 
@@ -370,7 +375,7 @@ static __inline__ IntOrP PStackTop(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ IntOrP PStackBelowTop(PStack_p stack)
+static inline IntOrP PStackBelowTop(PStack_p stack)
 {
    assert(stack->current>=2);
 
@@ -390,7 +395,7 @@ static __inline__ IntOrP PStackBelowTop(PStack_p stack)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ IntOrP PStackElement(PStack_p stack, PStackPointer pos)
+static inline IntOrP PStackElement(PStack_p stack, PStackPointer pos)
 {
    assert(pos<stack->current);
    assert(pos>=0);
@@ -411,12 +416,60 @@ static __inline__ IntOrP PStackElement(PStack_p stack, PStackPointer pos)
 //
 /----------------------------------------------------------------------*/
 
-static __inline__ IntOrP *PStackElementRef(PStack_p stack, PStackPointer pos)
+static inline IntOrP *PStackElementRef(PStack_p stack, PStackPointer pos)
 {
    assert(pos<stack->current);
    assert(pos>=0);
 
    return &(stack->stack[pos]);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PStackFindP()
+//
+//   Find a pointer in the stack
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static inline bool PStackFindP(PStack_p stack, void* p)
+{
+   for(PStackPointer i=0; i<PStackGetSP(stack); i++)
+   {
+      if(PStackElementP(stack, i) == p)
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: PStackFindInt()
+//
+//   Find an int in the stack
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static inline bool PStackFindInt(PStack_p stack, long num)
+{
+   for(PStackPointer i=0; i<PStackGetSP(stack); i++)
+   {
+      if(PStackElementInt(stack, i) == num)
+      {
+         return true;
+      }
+   }
+   return false;
 }
 
 

@@ -110,7 +110,8 @@ char      *outname = NULL;
 int       index_type = IndexArity;
 long      index_depth = 1;
 int       tsm_type = TSMTypeRecursive;
-
+bool app_encode = false;
+ProblemType problemType  = PROBLEM_NOT_INIT;
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
@@ -128,7 +129,7 @@ int main(int argc, char* argv[])
    CLState_p      state;
    Scanner_p      in;
    char*          infile;
-   SortTable_p    sort_table;
+   TypeBank_p     typebank;
    Sig_p          sig;
    TB_p           bank;
    AnnoSet_p      training_set, test_set;
@@ -156,8 +157,8 @@ int main(int argc, char* argv[])
 
    in = CreateScanner(StreamTypeFile, infile, true, NULL);
 
-   sort_table = DefaultSortTableAlloc();
-   sig = SigAlloc(sort_table);
+   typebank = TypeBankAlloc();
+   sig = SigAlloc(typebank);
    bank = TBAlloc(sig);
    AcceptInpId(in, "Training");
    AcceptInpTok(in, Colon);
@@ -212,7 +213,7 @@ int main(int argc, char* argv[])
    bank->sig = 0;
    TBFree(bank);
    SigFree(sig);
-   SortTableFree(sort_table);
+   TypeBankFree(typebank);
 
    CLStateFree(state);
    fflush(GlobalOut);
@@ -271,7 +272,7 @@ CLState_p process_options(int argc, char* argv[])
        break;
       case OPT_INDEXFUN:
        index_type = GetIndexType(arg);
-       printf("# Index type: %d\n", index_type);
+       printf(COMCHAR" Index type: %d\n", index_type);
        if(index_type == -1)
        {
           DStr_p err = DStrAlloc();
@@ -324,7 +325,7 @@ NAME " " VERSION "\n\
 Usage: " NAME " [options] [files]\n\
 \n\
 Parse a classification problem specification file and return\n\
-results. This is an experimental programm and does not have all the\n\
+results. This is an experimental program and does not have all the\n\
 usual error checking and hand holding features as E proper!\n");
    PrintOptions(stdout, opts, "Options\n\n");
    fprintf(out, "\n\n" E_FOOTER);

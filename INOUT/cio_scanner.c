@@ -1,25 +1,22 @@
 /*-----------------------------------------------------------------------
 
-File  : cio_scanner.c
+  File  : cio_scanner.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Implementation of the scanner.
 
-  Copyright 1998, 1999 by the author.
+  Copyright 1998-2020 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details.
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Sun Aug 31 13:31:42 MET DST 1997
 
-<1> Sun Aug 31 13:31:42 MET DST 1997
-    New
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include "cio_scanner.h"
 
@@ -40,7 +37,7 @@ static TokenRepCell token_print_rep[] =
    {String,       "String enclosed in double quotes (\"\")"},
    {SQString,     "String enclosed in single quote ('')"},
    {PosInt,       "Integer (sequence of decimal digits) "
-                  "convertable to an 'unsigned long'"},
+    "convertible to an 'unsigned long'"},
    /* May need LargePosInt here... */
    {OpenBracket,  "Opening bracket ('(')"},
    {CloseBracket, "Closing bracket (')')"},
@@ -71,7 +68,11 @@ static TokenRepCell token_print_rep[] =
    {FOFEquiv,     "Equivalence/Double arrow ('<=>')"},
    {FOFXor,       "Negated Equivalence/Xor ('<~>')"},
    {FOFNand,      "Nand ('~&')"},
-   {FOFNor,       "Nor ('~|'')"},
+   {FOFNor,       "Nor ('~|')"},
+   {Application,  "Application ('@')",},
+   {LambdaQuantor,"Lambda ('^')",},
+   {LetToken,     "Let ('$let')"},
+   {IteToken,     "Ite ('$ite')"},
    {NoToken,      NULL}
 
 };
@@ -126,17 +127,17 @@ static void scan_white(Scanner_p in)
 static void scan_ident(Scanner_p in)
 {
    long numstart = 0,
-        i;
+      i;
 
    for(i=0; isidchar(CurrChar(in)); i++)
    {
       if(!numstart && isdigit(CurrChar(in)))
       {
-    numstart = i;
+         numstart = i;
       }
       else if(!isdigit(CurrChar(in)))
       {
-    numstart = 0;
+         numstart = 0;
       }
       DStrAppendChar(AktToken(in)->literal, CurrChar(in));
       NextChar(in);
@@ -145,9 +146,9 @@ static void scan_ident(Scanner_p in)
    {
       AktToken(in)->tok = Idnum;
       AktToken(in)->numval =
-    strtol(DStrView(AktToken(in)->literal)+numstart, NULL, 10);
+         strtol(DStrView(AktToken(in)->literal)+numstart, NULL, 10);
       /* Errors are intentionally ignored to allow arbitrary
-    identifiers */
+         identifiers */
    }
    else
    {
@@ -183,16 +184,15 @@ static void scan_int(Scanner_p in)
    }
    errno = 0;
    AktToken(in)->numval =
-      strtol(DStrView(AktToken(in)->literal), NULL, 10);
-   /* strtoul is not available on all systems....*/
+      strtoumax(DStrView(AktToken(in)->literal), NULL, 10);
 
    if(errno)
    {
-      static char buff[10];
-      char* term=strncpy(buff, DStrView(AktToken(in)->literal), 9);
-      *term = '\0';
-      strtol(buff, NULL, 10);
-      Warning("Number truncated while reading %s. If this happens on 32 bit systems while parsing internal strings, it is harmless an can be ignored",  DStrView(AktToken(in)->literal));
+      //static char buff[30];
+      //char* term=strncpy(buff, DStrView(AktToken(in)->literal), 29);
+      //*term = '\0';
+      //strtol(buff, NULL, 10);
+      Warning("Number truncated while reading %s. If this happens on 32 bit systems while parsing internal strings, it is harmless and can be ignored",  DStrView(AktToken(in)->literal));
    }
 }
 
@@ -255,8 +255,7 @@ static void scan_C_comment(Scanner_p in)
 //
 // Function: scan_string()
 //
-//   Scan a string (enclosed in "" or ''). Only the value of the strings,
-//   not the delimiter is stored.
+//   Scan a string (enclosed in "" or '').
 //
 // Global Variables: -
 //
@@ -267,20 +266,21 @@ static void scan_C_comment(Scanner_p in)
 static void scan_string(Scanner_p in, char delim)
 {
    bool escape = false;
+   int curr;
 
    AktToken(in)->tok = (delim=='\'')?SQString:String;
 
    DStrAppendChar(AktToken(in)->literal, CurrChar(in));
    NextChar(in);
-   while(escape || (CurrChar(in) != delim))
+   while(escape || ((curr = CurrChar(in)) != delim))
    {
-      if(!isprint(CurrChar(in)))
+      if(!isprint(curr) && curr<=127)
       {
-    AktTokenError(in,
-             "Non-printable character in string constant",
-             false);
+         AktTokenError(in,
+                       "Non-printable character in string constant",
+                       false);
       }
-      if(CurrChar(in)=='\\')
+      if(curr=='\\')
       {
          escape = !escape;
       }
@@ -288,10 +288,10 @@ static void scan_string(Scanner_p in, char delim)
       {
          escape = false;
       }
-      DStrAppendChar(AktToken(in)->literal, CurrChar(in));
+      DStrAppendChar(AktToken(in)->literal, curr);
       NextChar(in);
    }
-   DStrAppendChar(AktToken(in)->literal, CurrChar(in));
+   DStrAppendChar(AktToken(in)->literal, curr);
    NextChar(in);
 }
 
@@ -357,7 +357,18 @@ static Token_p scan_token(Scanner_p in)
       DStrAppendChar(AktToken(in)->literal, CurrChar(in));
       NextChar(in);
       scan_ident(in);
-      AktToken(in)->tok = SemIdent;
+      if(!strcmp(DStrView(AktToken(in)->literal), "$let"))
+      {
+         AktToken(in)->tok = LetToken;
+      }
+      else if(!strcmp(DStrView(AktToken(in)->literal), "$ite"))
+      {
+         AktToken(in)->tok = IteToken;
+      }
+      else
+      {
+         AktToken(in)->tok = SemIdent;
+      }
    }
    else
    {
@@ -434,7 +445,7 @@ static Token_p scan_token(Scanner_p in)
                   NextChar(in);
                   AktToken(in)->tok = FOFNor;
                   break;
-             case '&':
+            case '&':
                   DStrAppendChar(AktToken(in)->literal, CurrChar(in));
                   NextChar(in);
                   AktToken(in)->tok = FOFNand;
@@ -482,21 +493,27 @@ static Token_p scan_token(Scanner_p in)
             AktToken(in)->tok = Fullstop;
             break;
       case '|':
-       AktToken(in)->tok = Pipe;
-       break;
+            AktToken(in)->tok = Pipe;
+            break;
       case '/':
-       AktToken(in)->tok = Slash;
-       break;
+            AktToken(in)->tok = Slash;
+            break;
       case '&':
-       AktToken(in)->tok = Ampersand;
-       break;
+            AktToken(in)->tok = Ampersand;
+            break;
       case '$':
-       AktToken(in)->tok = Dollar;
-       break;
+            AktToken(in)->tok = Dollar;
+            break;
+      case '@':
+            AktToken(in)->tok = Application;
+            break;
+      case '^':
+            AktToken(in)->tok = Carret;
+            break;
       default:
-       DStrAppendChar(AktToken(in)->literal, CurrChar(in));
-       AktTokenError(in, "Illegal character", false);
-       break;
+            DStrAppendChar(AktToken(in)->literal, CurrChar(in));
+            AktTokenError(in, "Illegal character", false);
+            break;
       }
       DStrAppendChar(AktToken(in)->literal, CurrChar(in));
       NextChar(in);
@@ -550,7 +567,7 @@ Token_p scan_token_follow_includes(Scanner_p in)
          DStrDeleteLastChar(name);
       }
       OpenStackedInput(&(in->source), StreamTypeFile,
-             DStrView(name), true);
+                       DStrView(name), true);
       DStrFree(name);
       scan_token_follow_includes(in);
    }
@@ -558,12 +575,12 @@ Token_p scan_token_follow_includes(Scanner_p in)
    {
       if((in->source)->next)
       {
-    CloseStackedInput(&(in->source));
+         CloseStackedInput(&(in->source));
          scan_token(in);
          CheckInpTok(in, CloseBracket);
          scan_token(in);
          CheckInpTok(in, Fullstop);
-    scan_token_follow_includes(in);
+         scan_token_follow_includes(in);
       }
    }
    return AktToken(in);
@@ -594,11 +611,35 @@ static Token_p scan_real_token(Scanner_p in)
       AktToken(in)->skipped = true;
       if(!in->ignore_comments && TestInpTok(in, Comment))
       {
-    DStrAppendDStr(AktToken(in)->comment, AktToken(in)->literal);
+         DStrAppendDStr(AktToken(in)->comment, AktToken(in)->literal);
       }
       scan_token_follow_includes(in);
    }
    return AktToken(in);
+}
+
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: compose_errmsg()
+//
+//    Compose position of current token and message into a DStr for
+//    futher processing.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static void compose_errmsg(DStr_p err, Scanner_p in, char* msg)
+{
+   DStrAppendStr(err, TokenPosRep(AktToken(in)));
+   DStrAppendStr(err, "(just read '");
+   DStrAppendDStr(err, AktToken(in)->literal);
+   DStrAppendStr(err, "'): ");
+   DStrAppendStr(err, msg);
 }
 
 
@@ -618,7 +659,7 @@ static Token_p scan_real_token(Scanner_p in)
 
 bool str_n_element(char* str, char* ids, int len)
 {
-   //printf("# str_n_element(%s, %s) = ", str, ids);
+   //printf(COMCHAR" str_n_element(%s, %s) = ", str, ids);
 
    if(strncmp(str, ids, len)==0)
    {
@@ -664,8 +705,8 @@ bool str_n_element(char* str, char* ids, int len)
 
 char* PosRep(StreamType type, DStr_p source, long line, long column)
 {
-   static char buff[MAX_ERRMSG_LEN];
    char        tmp_str[MAX_ERRMSG_LEN];
+   static char buff[MAX_ERRMSG_LEN+128]; // make place for numbers
 
 
    if(type == StreamTypeFile)
@@ -673,7 +714,7 @@ char* PosRep(StreamType type, DStr_p source, long line, long column)
       assert(strlen(DStrView(source))<=MAXPATHLEN);
 
       sprintf(buff, "%s:%ld:(Column %ld):",
-         DStrView(source), line, column);
+              DStrView(source), line, column);
    }
    else
    {
@@ -683,7 +724,7 @@ char* PosRep(StreamType type, DStr_p source, long line, long column)
       strncat(tmp_str, DStrView(source), MAXPATHLEN-4);
       if(strlen(DStrView(source))>MAXPATHLEN-4)
       {
-    strcat(tmp_str, "...");
+         strcat(tmp_str, "...");
       }
       strcat(tmp_str, "\"");
       sprintf(buff, "%s:%ld:(Column %ld):", tmp_str, line, column);
@@ -709,8 +750,8 @@ char* PosRep(StreamType type, DStr_p source, long line, long column)
 
 char* TokenPosRep(Token_p token)
 {
-  return PosRep(token->stream_type, token->source, token->line,
-      token->column);
+   return PosRep(token->stream_type, token->source, token->line,
+                 token->column);
 }
 
 
@@ -738,14 +779,14 @@ char* DescribeToken(TokenType tok)
    {
       if(tok & token_print_rep[i].key)
       {
-    DStrAppendStr(res, found ? " or " : "");
-    DStrAppendStr(res, token_print_rep[i].rep);
-    found = true;
+         DStrAppendStr(res, found ? " or " : "");
+         DStrAppendStr(res, token_print_rep[i].rep);
+         found = true;
       }
    }
    if(!found)
    {
-      DStrAppendStr(res, token_print_rep[0].rep);
+      DStrAppendStr(res, "Unknown token (this should not happen)");
    }
    help = DStrCopy(res);
    DStrFree(res);
@@ -774,8 +815,8 @@ void PrintToken(FILE* out, Token_p token)
    FREE(handle);
    fprintf(out, "Position: %s   ", TokenPosRep(token));
    fprintf(out, "Literal:  %s\n", token->literal?DStrView(token->literal):"");
-   fprintf(out, "Numval:   %6lu   Skipped:  %s\n", token->numval,
-      token->skipped ? "true" : "false");
+   fprintf(out, "Numval:   %6" PRIuMAX "   Skipped:  %s\n", token->numval,
+           token->skipped ? "true" : "false");
    fprintf(out, "Comment:  %s\n", DStrView(token->comment));
 }
 
@@ -794,12 +835,11 @@ void PrintToken(FILE* out, Token_p token)
 /----------------------------------------------------------------------*/
 
 Scanner_p CreateScanner(StreamType type, char *name, bool
-         ignore_comments, char *default_dir)
+                        ignore_comments, char *default_dir, bool fail)
 {
    Scanner_p handle;
    Stream_p  stream;
    char      *tmp_name;
-
 
    handle = ScannerCellAlloc();
    handle->source = NULL;
@@ -808,6 +848,9 @@ Scanner_p CreateScanner(StreamType type, char *name, bool
    handle->ignore_comments = ignore_comments;
    handle->include_key = NULL;
    handle->format = LOPFormat;
+
+   //printf(COMCHAR" CreateScanner(%s, %s, %d, %s, %d)\n", type, name,
+   //ignore_comments, default_dir, fail);
 
    if((type == StreamTypeFile && strcmp(name,"-")==0)||
       (type != StreamTypeFile))
@@ -820,11 +863,11 @@ Scanner_p CreateScanner(StreamType type, char *name, bool
       assert(type == StreamTypeFile);
       if(FileNameIsAbsolute(name))
       {
-         stream = OpenStackedInput(&handle->source, type, name, true);
+         stream = OpenStackedInput(&handle->source, type, name, fail);
          tmp_name = FileNameDirName(name);
          DStrAppendStr(handle->default_dir, tmp_name);
          FREE(tmp_name);
-         assert(stream);
+         //assert(stream);
       }
       else
       {
@@ -848,8 +891,9 @@ Scanner_p CreateScanner(StreamType type, char *name, bool
                        tmp_name);
          FREE(tmp_name);
          stream = OpenStackedInput(&handle->source, type,
-                                   DStrView(full_file_name), !TPTP_dir);
-         if(!stream)
+                                   DStrView(full_file_name), fail&&!TPTP_dir);
+         fflush(stdout);
+         if(!stream&&TPTP_dir)
          {
             assert(TPTP_dir);
             DStrSet(handle->default_dir, TPTP_dir);
@@ -863,14 +907,21 @@ Scanner_p CreateScanner(StreamType type, char *name, bool
                           tmp_name);
             FREE(tmp_name);
             stream = OpenStackedInput(&handle->source, type,
-                                      DStrView(full_file_name), true);
+                                      DStrView(full_file_name), fail);
          }
          DStrFree(full_file_name);
       }
    }
+   if(!stream)
+   {
+      DStrFree(handle->default_dir);
+      DStrFree(handle->accu);
+      ScannerCellFree(handle);
+      return NULL;
+   }
 
    for(handle->current = 0; handle->current < MAXTOKENLOOKAHEAD;
-     handle->current++)
+       handle->current++)
    {
       handle->tok_sequence[handle->current].tok = NoToken;
       handle->tok_sequence[handle->current].literal = DStrAlloc();
@@ -902,7 +953,7 @@ void DestroyScanner(Scanner_p  junk)
 {
    assert(junk);
    for(junk->current = 0; junk->current < MAXTOKENLOOKAHEAD;
-     junk->current++)
+       junk->current++)
    {
       DStrFree(junk->tok_sequence[junk->current].literal);
       DStrFree(junk->tok_sequence[junk->current].comment);
@@ -937,19 +988,19 @@ void ScannerSetFormat(Scanner_p scanner, IOFormat fmt)
 {
    if(fmt == AutoFormat)
    {
-      if(TestInpId(scanner, "fof|cnf|tff|tcf|include"))
+      if(TestInpId(scanner, "fof|cnf|tff|thf|tcf|include"))
       {
-         //printf("# TSTP!\n");
+         //printf(COMCHAR" TSTP!\n");
          fmt = TSTPFormat;
       }
       else if(TestInpId(scanner, "input_clause|input_formula"))
       {
-         //printf("# TPTP!\n");
+         //printf(COMCHAR" TPTP!\n");
          fmt = TPTPFormat;
       }
       else
       {
-         //printf("# LOP!\n");
+         //printf(COMCHAR" LOP!\n");
          fmt = LOPFormat;
       }
    }
@@ -995,12 +1046,12 @@ bool TestTok(Token_p akt, TokenType toks)
 
 bool TestId(Token_p akt, char* ids)
 {
-   if(!TestTok(akt, Identifier))
+   if(!TestTok(akt, Identifier|SemIdent))
    {
       return false;
    }
    return str_n_element(DStrView(akt->literal), ids,
-         DStrLen(akt->literal));
+                        DStrLen(akt->literal));
 }
 
 
@@ -1029,16 +1080,15 @@ bool TestIdnum(Token_p akt, char* ids)
    {
       if(!len && isdigit(DStrView(akt->literal)[i]))
       {
-    len = i;
+         len = i;
       }
       else if(!isdigit(DStrView(akt->literal)[i]))
       {
-    len = 0;
+         len = 0;
       }
    }
    return str_n_element(DStrView(akt->literal), ids, len);
 }
-
 
 
 /*-----------------------------------------------------------------------
@@ -1046,11 +1096,12 @@ bool TestIdnum(Token_p akt, char* ids)
 // Function: AktTokenError()
 //
 //   Produce a syntax error at the current token with the given
-//   message.
+//   message. If syserror is true, this will also print the C library
+//   error message corresponding to the current value of errno.
 //
 // Global Variables: -
 //
-// Side Effects    : Terminates programm
+// Side Effects    : Terminates program
 //
 /----------------------------------------------------------------------*/
 
@@ -1058,11 +1109,7 @@ void AktTokenError(Scanner_p in, char* msg, bool syserr)
 {
    DStr_p err = DStrAlloc();
 
-   DStrAppendStr(err, TokenPosRep(AktToken(in)));
-   DStrAppendStr(err, "(just read '");
-   DStrAppendDStr(err, AktToken(in)->literal);
-   DStrAppendStr(err, "'): ");
-   DStrAppendStr(err, msg);
+   compose_errmsg(err, in, msg);
    if(syserr)
    {
       SysError(DStrView(err), SYNTAX_ERROR);
@@ -1072,6 +1119,28 @@ void AktTokenError(Scanner_p in, char* msg, bool syserr)
       Error(DStrView(err), SYNTAX_ERROR);
    }
    DStrFree(err); /* Just for symmetry reasons */
+}
+
+
+/*-----------------------------------------------------------------------
+//
+// Function: AktTokenWarning()
+//
+//   Produce a warning at the current token with the given
+//   message.
+//
+// Global Variables: -
+//
+// Side Effects    : Terminates program
+//
+/----------------------------------------------------------------------*/
+
+void AktTokenWarning(Scanner_p in, char* msg)
+{
+   DStr_p err = DStrAlloc();
+
+   compose_errmsg(err, in, msg);
+   Warning(DStrView(err));
 }
 
 
@@ -1190,8 +1259,8 @@ void NextToken(Scanner_p in)
 {
    scan_real_token(in);
    in->current = TOKENREALPOS(in->current+1);
-   /*
-   printf("Current token:\n");
+
+   /*printf("Current token:\n");
    PrintToken(stdout, AktToken(in));
    printf("Next token:\n");
    PrintToken(stdout, LookToken(in,1));
@@ -1233,7 +1302,8 @@ Scanner_p ScannerParseInclude(Scanner_p in, StrTree_p *name_selector,
    {
       new_scanner = CreateScanner(StreamTypeFile, name,
                                   in->ignore_comments,
-                                  ScannerGetDefaultDir(in));
+                                  ScannerGetDefaultDir(in),
+                                  true);
       ScannerSetFormat(new_scanner, ScannerGetFormat(in));
       new_scanner->include_pos = pos_rep;
    }

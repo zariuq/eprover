@@ -28,6 +28,9 @@
 
 #include "cte_termbanks.h"
 #include "cte_typecheck.h"
+#include <cte_typebanks.h>
+#include <ccl_tformulae.h>
+#include <cte_lambda.h>
 
 
 
@@ -48,6 +51,7 @@ bool TBPrintDetails = false;      /* Collect potentially expensive
 /*                      Forward Declarations                           */
 /*---------------------------------------------------------------------*/
 
+typedef Term_p (*TermParseFun)(Scanner_p in, TB_p bank);
 
 /*---------------------------------------------------------------------*/
 /*                         Internal Functions                          */
@@ -77,7 +81,7 @@ static void tb_print_dag(FILE *out, NumTree_p in_index, Sig_p sig)
    term = in_index->val1.p_val;
    fprintf(out, "*%ld : ", term->entry_no);
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       VarPrint(out, term->f_code);
    }
@@ -100,7 +104,7 @@ static void tb_print_dag(FILE *out, NumTree_p in_index, Sig_p sig)
          }
          putc(')', out);
       }
-      printf("   =   ");
+      fprintf(out, "   =   ");
       TermPrint(out, term, sig, DEREF_NEVER);
    }
    if(TBPrintInternalInfo)
@@ -130,13 +134,26 @@ static Term_p tb_termtop_insert(TB_p bank, Term_p t)
    Term_p new;
 
    assert(t);
-   assert(!TermIsVar(t));
+   assert(!TermIsAnyVar(t));
+   assert(t->f_code != SIG_NAMED_LAMBDA_CODE ||
+          (t->arity == 2 && TermIsFreeVar(t->args[0])));
+   assert(t->f_code != SIG_DB_LAMBDA_CODE ||
+          (t->arity == 2 && TermIsDBVar(t->args[0])));
+   assert(!TermIsPhonyApp(t) || TermIsAnyVar(t->args[0]) || TermIsLambda(t->args[0]));
+   assert(!TermIsPhonyApp(t) || t->arity > 1);
+
+#ifndef NDEBUG
+   for(int i=0; i<t->arity; i++)
+   {
+      assert(TermIsShared(t->args[i]));
+   }
+#endif
 
    /* Infer the sort of this term (may be temporary) */
-   if(t->sort == STNoSort)
+   if(t->type == NULL)
    {
-      TypeInferSort(bank->sig, t);
-      assert(t->sort != STNoSort);
+      TypeInferSort(bank->sig, t, NULL);
+      assert(t->type != NULL);
    }
    bank->insertions++;
 
@@ -144,22 +161,64 @@ static Term_p tb_termtop_insert(TB_p bank, Term_p t)
 
    if(new) /* Term node already existed, just add properties */
    {
+      assert(!TermIsShared(t));
       new->properties = (new->properties | t->properties)/*& bank->prop_mask*/;
       TermTopFree(t);
-      return new;
+      TermSetBank(t, bank);
+      t = new;
    }
    else
    {
       t->entry_no     = ++(bank->in_count);
+      TermSetBank(t, bank);
       TermCellAssignProp(t,TPGarbageFlag, bank->garbage_state);
       TermCellSetProp(t, TPIsShared); /* Groundness may change below */
+      if(TermIsDBVar(t))
+      {
+         TermCellSetProp(t, TPHasDBSubterm);
+      }
+      if(TypeIsBool(t->type))
+      {
+         TermCellSetProp(t, TPHasBoolSubterm);
+      }
+      if(TermIsPhonyApp(t) && TermIsLambda(t->args[0]))
+      {
+         TermCellSetProp(t, TPIsBetaReducible);
+      }
+      if(TermIsLambda(t))
+      {
+         TermCellSetProp(t, TPHasLambdaSubterm);
+      }
+      if(TypeIsArrow(t->type) && !TermIsLambda(t))
+      {
+         TermCellSetProp(t, TPHasEtaExpandableSubterm);
+      }
+      if(t->f_code == bank->sig->eqn_code || t->f_code == bank->sig->neqn_code)
+      {
+         TermCellSetProp(t, TPHasEqNeqSym);
+      }
       t->v_count = 0;
-      t->f_count = 1;
-      t->weight = DEFAULT_FWEIGHT;
+      t->f_count = !TermIsPhonyApp(t) ? 1 : 0;
+      t->weight = DEFAULT_FWEIGHT*t->f_count;
       for(int i=0; i<t->arity; i++)
       {
-         assert(TermIsShared(t->args[i])||TermIsVar(t->args[i]));
-         if(TermIsVar(t->args[i]))
+         assert(TermIsShared(t->args[i])||TermIsFreeVar(t->args[i]));
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPIsBetaReducible));
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasDBSubterm));
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasEqNeqSym));
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasBoolSubterm));
+         if(TypeIsBool(t->args[i]))
+         {
+            TermCellSetProp(t, TPHasBoolSubterm); // vars and dbvars are sometimes not shared.
+         }
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasLambdaSubterm));
+         if(!(TermIsPhonyApp(t) || TermIsLambda(t)) || i!=0)
+         {
+            TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasEtaExpandableSubterm));
+         }
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasNonPatternVar));
+         TermCellSetProp(t, TermCellGiveProps(t->args[i], TPHasAppVar));
+         if(TermIsFreeVar(t->args[i]))
          {
             t->v_count += 1;
             t->weight  += DEFAULT_VWEIGHT;
@@ -172,6 +231,27 @@ static Term_p tb_termtop_insert(TB_p bank, Term_p t)
          }
       }
 
+      if(t->f_code == SIG_DB_LAMBDA_CODE)
+      {
+         t->f_count -= 2; // adjusting for db var and lambda sign
+         t->weight  -= 2*DEFAULT_FWEIGHT; // adjusting  for db var and lambda sign
+      }
+      if(TermIsAppliedFreeVar(t))
+      {
+         TermCellSetProp(t, TPHasAppVar);
+         // counting applied pattern free var as a single var.
+         if(NormalizePatternAppVar(bank, t))
+         {
+            t->f_count = 0;
+            t->v_count = 1;
+            t->weight  = DEFAULT_VWEIGHT;
+         }
+         else
+         {
+            TermCellSetProp(t, TPHasNonPatternVar);
+         }
+      }
+
       if(t->v_count == 0)
       {
          TermCellSetProp(t, TPIsGround);
@@ -179,8 +259,11 @@ static Term_p tb_termtop_insert(TB_p bank, Term_p t)
 
       assert(TermWeight(t, DEFAULT_VWEIGHT, DEFAULT_FWEIGHT) == TermWeightCompute(t, DEFAULT_VWEIGHT, DEFAULT_FWEIGHT));
       assert((t->v_count == 0) == TermIsGround(t));
+      assert(TBFind(bank, t));
       //assert(TermIsGround(t) == TermIsGroundCompute(t));
    }
+
+
    return t;
 }
 
@@ -208,28 +291,25 @@ static Term_p tb_parse_cons_list(Scanner_p in, TB_p bank, bool check_symb_prop)
    stack = PStackAlloc();
    AcceptInpTok(in, OpenSquare);
 
-   handle = TermDefaultCellAlloc();
+   handle = TermDefaultCellArityAlloc(2);
    current = handle;
 
    if(!TestInpTok(in, CloseSquare))
    {
 
       current->f_code = SIG_CONS_CODE;
-      current->arity = 2;
-      current->args = TermArgArrayAlloc(2);
       current->args[0] = TBTermParseReal(in, bank, check_symb_prop);
-      current->args[1] = TermDefaultCellAlloc();
+      current->args[1] = TermDefaultCellArityAlloc(2);
       current = current->args[1];
+
       PStackPushP(stack, current);
 
       while(TestInpTok(in, Comma))
       {
          NextToken(in);
          current->f_code = SIG_CONS_CODE;
-         current->arity = 2;
-         current->args = TermArgArrayAlloc(2);
          current->args[0] = TBTermParseReal(in, bank, check_symb_prop);
-         current->args[1] = TermDefaultCellAlloc();
+         current->args[1] = TermDefaultCellArityAlloc(2);
          current = current->args[1];
          PStackPushP(stack, current);
       }
@@ -252,6 +332,157 @@ static Term_p tb_parse_cons_list(Scanner_p in, TB_p bank, bool check_symb_prop)
    return handle;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: parse_let_typedecl()
+//
+//   Parses a single type declaration that constitutes of the first
+//   part of a let term. For each parsed symbol, on type_decl it stores
+//   symbol name (DStr), fresh symbol ID (regardless of whether
+//   the symbol is already in the signature), and symbol type
+//   ACHTUNG: Dynamically allocated DStr is put on the stack.
+//
+// Global Variables: -
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+static void parse_let_typedecl(Scanner_p in, TB_p bank, PStack_p type_decls)
+{
+   DStr_p name = DStrAlloc();
+   FuncSymbType sym_type = FuncSymbParse(in, name);
+   if (sym_type == FSIdentFreeFun)
+   {
+      AcceptInpTok(in, Colon);
+      Type_p type = TypeBankParseType(in, bank->sig->type_bank);
+
+      PStackPushP(type_decls, name);
+      PStackPushInt(type_decls, SigInsertLetId(bank->sig, DStrView(name), type));
+   }
+   else
+   {
+      AktTokenError(in, "let declaration expects a function symbol",
+                    true);
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: parse_let_definition()
+//
+//   Parses a single type declaration that constitutes of the first
+//   part of a let term. For each parsed symbol, on type_decl it stores
+//   symbol name (DStr), fresh symbol ID (regardless of whether
+//   the symbol is already in the signature), and symbol type
+//   ACHTUNG: Dynamically allocated DStr is put on the stack.
+//
+// Global Variables: -
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+static Term_p parse_let_sym_def(Scanner_p in, TB_p bank, PStack_p type_decls)
+{
+   DStr_p name = DStrAlloc();
+   FuncSymbType sym_type = FuncSymbParse(in, name);
+   FunCode id = 0;
+   for(PStackPointer i = 0; !id && i<PStackGetSP(type_decls); i += 2)
+   {
+      if(!strcmp(DStrView(name), DStrView(PStackElementP(type_decls, i))))
+      {
+         id = PStackElementInt(type_decls, i+1);
+      }
+   }
+
+   if(id)
+   {
+      Type_p type = SigGetType(bank->sig, id);
+      int arity = TypeGetMaxArity(type);
+      Term_p vars[arity]; // Variable length array
+      IntOrP dummy = {0};
+      if(arity)
+      {
+         AcceptInpTok(in, OpenBracket);
+         StrTree_p prev_vars = NULL;
+
+         for(int i=0; i<arity; i++)
+         {
+            DStrReset(name);
+            sym_type = FuncSymbParse(in, name);
+            if(StrTreeFind(&prev_vars, DStrView(name)))
+            {
+               AktTokenError(in, "variables must be distinct", true);
+            }
+
+            StrTreeStore(&prev_vars, DStrView(name), dummy, dummy);
+            if(sym_type != FSIdentVar)
+            {
+               AktTokenError(in, "variable is expected", true);
+            }
+
+            Type_p arg_type = type->args[i];
+
+            VarBankPushEnv(bank->vars);
+            vars[i] = VarBankExtNameAssertAllocSort(bank->vars,
+                                                    DStrView(name), arg_type);
+            if(i!=arity-1)
+            {
+               AcceptInpTok(in, Comma);
+            }
+         }
+         AcceptInpTok(in, CloseBracket);
+         StrTreeFree(prev_vars);
+      }
+
+      AcceptInpTok(in, Colon);
+      AcceptInpTok(in, EqualSign);
+
+      Term_p rhs = TFormulaTSTPParse(in, bank);
+      Term_p lhs = TermTopAlloc(id, arity);
+      for(int i=0; i<arity; i++)
+      {
+         lhs->args[i] = vars[i];
+         VarBankPopEnv(bank->vars);
+      }
+      lhs = TBTermTopInsert(bank, lhs);
+
+      DStrFree(name);
+      return EqnTermsTBTermEncode(bank, lhs, rhs, true, PENormal);
+   }
+   else
+   {
+      AktTokenError(in, "symbol not in let declaration list", true);
+      return NULL;
+   }
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: make_let()
+//
+//   Bulids the variable-arity let term.
+//
+// Global Variables: -
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+static Term_p make_let(TB_p bank, PStack_p definitions, Term_p body)
+{
+   Term_p let_t = TermTopAlloc(SIG_LET_CODE, PStackGetSP(definitions) + 1);
+   for(PStackPointer i=0; i<PStackGetSP(definitions); i++)
+   {
+      let_t->args[i] = PStackElementP(definitions, i);
+   }
+   let_t->args[PStackGetSP(definitions)] = body;
+   let_t->type = body->type;
+   return TBTermTopInsert(bank, let_t);
+}
+
+
 
 /*-----------------------------------------------------------------------
 //
@@ -270,31 +501,165 @@ static Term_p tb_subterm_parse(Scanner_p in, TB_p bank)
 {
    Term_p res = TBTermParseReal(in, bank, true);
 
-   if(!TermIsVar(res))
+   if(!TermIsFreeVar(res))
    {
       if(SigIsPredicate(bank->sig, res->f_code))
       {
          if(SigIsFixedType(bank->sig, res->f_code))
          {
             AktTokenError(in,
-                          "Predicate used as function symbol in preceeding term",
-                          SYNTAX_ERROR);
+                          "Predicate used as function symbol in preceding term",
+                          false);
          }
          else
          {
             SigDeclareIsFunction(bank->sig, res->f_code);
-            TypeInferSort(bank->sig, res);
-            assert(res->sort != STNoSort);
+            TypeInferSort(bank->sig, res, in);
+            assert(res->type);
          }
+      }
+      else
+      {
+         SigFixType(bank->sig, res->f_code);
       }
    }
    return res;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: choose_subterm_parse_fun()
+//
+//   If the argument to be parsed should be of boolean type, parse
+//   the argument as a formula. Otherwise, parse it as before.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+static Term_p choose_subterm_parse_fun(bool check_symb_prop,
+                                              Type_p type, int arg,
+                                              Scanner_p in, TB_p bank)
+{
+   Term_p res = NULL;
+
+   if(type && arg < TypeGetMaxArity(type) && TypeIsBool(type->args[arg]))
+   {
+      res = TFormulaTSTPParse(in,bank);
+   }
+   else
+   {
+      res = check_symb_prop ? tb_subterm_parse(in, bank) : TBTermParse(in, bank);
+   }
+
+   return res;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: normalize_boolean_terms()
+//
+//   If term_ref points to an equation of type X=true that appears
+//   under context, replace this equation by X.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+Term_p do_tb_insert_no_props_cached(TB_p bank, Term_p term,
+                                    DerefType deref, PObjMap_p* cache)
+{
+   int    i;
+   Term_p t;
+
+   assert(term);
+
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
+   Term_p cached = PObjMapFind(cache, term, PCmpFun);
+   if(cached)
+   {
+      t = cached;
+   }
+   else
+   {
+      const int limit = DEREF_LIMIT(term, deref);
+
+      if(TermIsFreeVar(term))
+      {
+         t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+         TermSetBank(t, bank);
+      }
+      else if (TermIsDBVar(term))
+      {
+         t = TBRequestDBVar(bank, term->type, term->f_code);
+         TermSetBank(t, bank);
+      }
+      else
+      {
+         t = TermTopCopyWithoutArgs(term); /* This is an unshared term cell at the moment */
+         t->properties = TPIgnoreProps;
+
+         assert(SysDateIsCreationDate(t->rw_data.nf_date[0]));
+         assert(SysDateIsCreationDate(t->rw_data.nf_date[1]));
+
+         for(i=0; i<t->arity; i++)
+         {
+            t->args[i] = do_tb_insert_no_props_cached(bank, term->args[i],
+                                                      CONVERT_DEREF(i, limit, deref), cache);
+         }
+         t = tb_termtop_insert(bank, t);
+      }
+      PObjMapStore(cache, term, t, PCmpFun);
+   }
+   return t;
+}
 
 
+/*-----------------------------------------------------------------------
+//
+// Function: normalize_boolean_terms()
+//
+//   If term_ref points to an equation of type X=true that appears
+//   under context, replace this equation by X.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
 
-
+static void normalize_boolean_terms(Term_p* term_ref, TB_p bank)
+{
+   assert(term_ref && *term_ref);
+   Term_p term = *term_ref;
+   Sig_p  sig  = bank->sig;
+   if(term->f_code == sig->eqn_code)
+   {
+      if(TermIsFreeVar(term->args[0]) && term->args[1]->f_code == SIG_TRUE_CODE)
+      {
+         *term_ref = term->args[0]; // garbage collection will deal with parent
+      }
+      else if(term->args[0]->f_code == SIG_TRUE_CODE)
+      {
+         assert(term->args[1]->f_code == SIG_TRUE_CODE);
+         assert(term->args[0] == bank->true_term);
+         assert(term->args[1] == bank->true_term);
+         *term_ref = term->args[0];
+      }
+   }
+   else if(term->f_code == sig->neqn_code
+            && term->args[0]->f_code == SIG_TRUE_CODE)
+   {
+      assert(term->args[1]->f_code == SIG_TRUE_CODE);
+      assert(term->args[0] == bank->true_term);
+      assert(term->args[1] == bank->true_term);
+      *term_ref = bank->false_term;
+   }
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -310,49 +675,50 @@ static Term_p tb_subterm_parse(Scanner_p in, TB_p bank)
 //
 /----------------------------------------------------------------------*/
 
-static int tb_term_parse_arglist(Scanner_p in, Term_p** arg_anchor,
-                                 TB_p bank, bool check_symb_prop)
+static Term_p tb_term_parse_arglist(Scanner_p in, TB_p bank,
+                                    bool check_symb_prop, Type_p type)
 {
    Term_p   tmp;
-   PStackPointer i, arity;
+   Term_p result;
+   PStackPointer i=0, arity;
    PStack_p args;
 
    AcceptInpTok(in, OpenBracket);
    if(TestInpTok(in, CloseBracket))
    {
       NextToken(in);
-      *arg_anchor = NULL;
-      return 0;
+      result = TermDefaultCellAlloc();
+      return result;
    }
    args = PStackAlloc();
 
-   tmp = check_symb_prop?
-      tb_subterm_parse(in, bank):
-      TBRawTermParse(in,bank);
+   tmp = choose_subterm_parse_fun(check_symb_prop, type, i, in, bank);
+   normalize_boolean_terms(&tmp, bank);
    PStackPushP(args, tmp);
+   i++;
 
    while(TestInpTok(in, Comma))
    {
       NextToken(in);
-      tmp  = check_symb_prop?
-         tb_subterm_parse(in, bank):
-         TBRawTermParse(in,bank);
+      tmp  = choose_subterm_parse_fun(check_symb_prop, type, i, in, bank);
+      normalize_boolean_terms(&tmp, bank);
       PStackPushP(args, tmp);
+      i++;
    }
+
    AcceptInpTok(in, CloseBracket);
    arity = PStackGetSP(args);
-   *arg_anchor = TermArgArrayAlloc(arity);
+   result = TermDefaultCellArityAlloc(arity);
+
    for(i=0;i<arity;i++)
    {
-      (*arg_anchor)[i] = PStackElementP(args,i);
+      result->args[i] = PStackElementP(args,i);
    }
+
    PStackFree(args);
 
-   return arity;
+   return result;
 }
-
-
-
 
 
 /*---------------------------------------------------------------------*/
@@ -382,25 +748,28 @@ TB_p TBAlloc(Sig_p sig)
 
    handle->in_count = 0;
    handle->insertions = 0;
-   handle->rewrite_steps = 0;
+   handle->recovered = 0;
    handle->ext_index = PDIntArrayAlloc(1,100000);
    handle->garbage_state = TPIgnoreProps;
+   handle->gc = GCAdminAlloc();
    handle->sig = sig;
-   handle->vars = VarBankAlloc(sig->sort_table);
+   handle->vars = VarBankAlloc(sig->type_bank);
+   handle->vars->term_bank = handle;
+   handle->db_vars = DBVarBankAlloc();
    TermCellStoreInit(&(handle->term_store));
 
    term = TermConstCellAlloc(SIG_TRUE_CODE);
-   term->sort = STBool;
+   term->type = sig->type_bank->bool_type;
    TermCellSetProp(term, TPPredPos);
    handle->true_term = TBInsert(handle, term, DEREF_NEVER);
    TermFree(term);
    term = TermConstCellAlloc(SIG_FALSE_CODE);
-   term->sort = STBool;
+   term->type = sig->type_bank->bool_type;
    TermCellSetProp(term, TPPredPos);
    handle->false_term = TBInsert(handle, term, DEREF_NEVER);
    TermFree(term);
-   handle->min_term    = NULL;
-   handle->freevarsets = NULL;
+   handle->min_terms   = PDArrayAlloc(16, 0);
+   //handle->freevarsets = NULL;
    return handle;
 }
 
@@ -426,9 +795,11 @@ void TBFree(TB_p junk)
     */
    TermCellStoreExit(&(junk->term_store));
    PDArrayFree(junk->ext_index);
+   GCAdminFree(junk->gc);
    VarBankFree(junk->vars);
-
-   assert(!junk->freevarsets);
+   PDArrayFree(junk->min_terms);
+   DBVarBankFree(junk->db_vars);
+   //assert(!junk->freevarsets);
    TBCellFree(junk);
 }
 
@@ -446,8 +817,8 @@ void TBFree(TB_p junk)
 
 void TBVarSetStoreFree(TB_p bank)
 {
-   VarSetStoreFree(bank->freevarsets);
-   bank->freevarsets = NULL;
+   // VarSetStoreFree(bank->freevarsets);
+   // bank->freevarsets = NULL;
 }
 
 
@@ -492,14 +863,20 @@ Term_p TBInsert(TB_p bank, Term_p term, DerefType deref)
 {
    int    i;
    Term_p t;
+   const int limit = DEREF_LIMIT(term, deref);
 
    assert(term);
 
-   term = TermDeref(term, &deref);
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->sort);
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -510,12 +887,107 @@ Term_p TBInsert(TB_p bank, Term_p term, DerefType deref)
 
       for(i=0; i<t->arity; i++)
       {
-         t->args[i] = TBInsert(bank, term->args[i], deref);
+         t->args[i] = TBInsert(bank, term->args[i],
+                               CONVERT_DEREF(i, limit, deref));
       }
       t = tb_termtop_insert(bank, t);
    }
    return t;
 }
+
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertInstantiatedDeref()
+//
+//  Insert the term, following the bindings of the variables
+//  according to DerefType.
+//
+// Global Variables: -
+//
+// Side Effects    : Changes term bank
+//
+/----------------------------------------------------------------------*/
+
+Term_p TBInsertInstantiatedDeref(TB_p bank, Term_p term, DerefType deref)
+{
+   if(deref == DEREF_NEVER)
+   {
+      return term;
+   }
+   int    i;
+   Term_p t;
+   const int limit = DEREF_LIMIT(term, deref);
+
+   assert(term);
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
+
+   if(TermIsAnyVar(term) || TermIsGround(term))
+   {
+      t = term;
+   }
+   else
+   {
+      t = TermTopCopyWithoutArgs(term); /* This is an unshared term cell at the moment */
+
+      for(i=0; i<t->arity; i++)
+      {
+         t->args[i] =
+            TBInsertInstantiatedDeref(bank ? bank : TermGetBank(term),
+                                      term->args[i], CONVERT_DEREF(i, limit, deref));
+      }
+      t = tb_termtop_insert(bank, t);
+   }
+   return t;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertIgnoreVar()
+//
+//  As TBInsert, but does instead of using variables from the term bank,
+//  uses the ones already present in the temr.
+//
+//  TermProperties are masked with bank->prop_mask.
+//
+// Global Variables: -
+//
+// Side Effects    : Changes term bank
+//
+/----------------------------------------------------------------------*/
+
+Term_p TBInsertIgnoreVar(TB_p bank, Term_p term, DerefType deref)
+{
+   int    i;
+   Term_p t;
+   const int limit = DEREF_LIMIT(term, deref);
+
+   assert(term);
+
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
+
+   if(TermIsAnyVar(term))
+   {
+      return term;
+   }
+   else
+   {
+      t = TermTopCopyWithoutArgs(term); /* This is an unshared term cell at the moment */
+
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[0]));
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[1]));
+
+      for(i=0; i<t->arity; i++)
+      {
+         t->args[i] = TBInsertIgnoreVar(bank, term->args[i],
+                               CONVERT_DEREF(i, limit, deref));
+      }
+      t = tb_termtop_insert(bank, t);
+   }
+   return t;
+}
+
 
 /*-----------------------------------------------------------------------
 //
@@ -534,14 +1006,25 @@ Term_p TBInsertNoProps(TB_p bank, Term_p term, DerefType deref)
 {
    int    i;
    Term_p t;
+   TB_p tmp_bank = TermGetBank(term);
 
    assert(term);
 
-   term = TermDeref(term, &deref);
+   TermSetBank(term, bank); //Cheat because WHNF_deref() needs it, God
+                            //knows for what!
+   const int limit = DEREF_LIMIT(term, deref);
+   t = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+      WHNF_deref(term) : TermDeref(term, &deref);
+   TermSetBank(term, tmp_bank);
+   term = t;
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->sort);
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -553,13 +1036,43 @@ Term_p TBInsertNoProps(TB_p bank, Term_p term, DerefType deref)
 
       for(i=0; i<t->arity; i++)
       {
-         t->args[i] = TBInsertNoProps(bank, term->args[i], deref);
+         t->args[i] = TBInsertNoProps(bank, term->args[i],
+                                      CONVERT_DEREF(i, limit, deref));
       }
       t = tb_termtop_insert(bank, t);
    }
    return t;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertNoPropsCached()
+//
+//   As TBInsert, but will set all properties of the new term to 0
+//   first. Also, use a cache so that work is not repeated for the
+//   same terms.
+//
+// Global Variables: TBSupportReplace
+//
+// Side Effects    : Changes term bank
+//
+/----------------------------------------------------------------------*/
+#define CACHE_THRESHOLD 8096
+Term_p TBInsertNoPropsCached(TB_p bank, Term_p term, DerefType deref)
+{
+   Term_p res;
+   if(term->f_count > CACHE_THRESHOLD)
+   {
+      PObjMap_p cache = NULL;
+      res = do_tb_insert_no_props_cached(bank, term, deref, &cache);
+      PObjMapFree(cache);
+   }
+   else
+   {
+      res = TBInsertNoProps(bank, term, deref);
+   }
+   return res;
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -588,11 +1101,17 @@ Term_p  TBInsertRepl(TB_p bank, Term_p term, DerefType deref, Term_p old, Term_p
       return repl;
    }
 
-   term = TermDeref(term, &deref);
+   const int limit = DEREF_LIMIT(term, deref);
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->sort);
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -604,17 +1123,83 @@ Term_p  TBInsertRepl(TB_p bank, Term_p term, DerefType deref, Term_p old, Term_p
 
       for(i=0; i<t->arity; i++)
       {
-         t->args[i] = TBInsertRepl(bank, term->args[i], deref, old, repl);
+         t->args[i] = TBInsertRepl(bank, term->args[i],
+                                   CONVERT_DEREF(i, limit, deref), old, repl);
       }
       t = tb_termtop_insert(bank, t);
    }
    return t;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertReplPlain()
+//
+//   As TBInsertReplPlain, but terms are not instantiated.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+Term_p TBInsertReplPlain(TB_p bank, Term_p term, Term_p old, Term_p repl)
+{
+   int    i;
+   Term_p t;
+   bool   changed = false;
+
+   assert(term);
+
+   if(term == old)
+   {
+      assert(TBFind(bank, repl));
+      return repl;
+   }
+   if(TermStandardWeight(term) <= TermStandardWeight(old))
+   {
+      return term;
+   }
+   if(TermIsAnyVar(term))
+   {
+      return term;
+   }
+   else
+   {
+      t = TermTopCopyWithoutArgs(term); /* This is an unshared term cell at the moment */
+      t->properties = TPIgnoreProps;
+
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[0]));
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[1]));
+
+      for(i=0; i<t->arity; i++)
+      {
+         t->args[i] = TBInsertReplPlain(bank, term->args[i],
+                                        old, repl);
+         if(t->args[i]!=term->args[i])
+         {
+            changed = true;
+         }
+      }
+      if(changed)
+      {
+         t = tb_termtop_insert(bank, t);
+      }
+      else
+      {
+         TermTopFree(t);
+         t = term;
+      }
+   }
+   return t;
+}
+
+
+
 
 /*-----------------------------------------------------------------------
 //
-// Function: TBInsertInstantiated()
+// Function: TBInsertInstantiatedFO()
 //
 //   Insert a term into the termbank under the assumption that it is a
 //   right side of a rule (or equation) composed of terms from bank,
@@ -629,7 +1214,7 @@ Term_p  TBInsertRepl(TB_p bank, Term_p term, DerefType deref, Term_p old, Term_p
 //
 /----------------------------------------------------------------------*/
 
-Term_p TBInsertInstantiated(TB_p bank, Term_p term)
+Term_p TBInsertInstantiatedFO(TB_p bank, Term_p term)
 {
    int    i;
    Term_p t;
@@ -648,9 +1233,13 @@ Term_p TBInsertInstantiated(TB_p bank, Term_p term)
       return term->binding;
    }
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->sort);
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -662,13 +1251,106 @@ Term_p TBInsertInstantiated(TB_p bank, Term_p term)
 
       for(i=0; i<t->arity; i++)
       {
-         t->args[i] = TBInsertInstantiated(bank, term->args[i]);
+         t->args[i] = TBInsertInstantiatedFO(bank, term->args[i]);
       }
       t = tb_termtop_insert(bank, t);
    }
    return t;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertInstantiatedHO()
+//
+//    Differs from TBInsertInstantiatedFO by inserting every binding in
+//    the termbank. The reason is that bindings might be unshared terms,
+//    so we need to make sure we share them.
+//
+// Global Variables: TBSupportReplace
+//
+// Side Effects    : Changes term bank
+//
+/----------------------------------------------------------------------*/
+
+Term_p TBInsertInstantiatedHO(TB_p bank, Term_p term, bool follow_bind)
+{
+   int    i;
+   Term_p t;
+
+   assert(term);
+
+   if(TermIsGround(term) && TermIsShared(term))
+   {
+      return term;
+   }
+
+   if(TermIsFreeVar(term) && term->binding)
+   {
+      t = follow_bind ? TBInsert(bank, term->binding, DEREF_NEVER) : term;
+      TermSetBank(t, bank);
+      return t;
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
+      return t;
+   }
+
+   int ignore_args = 0;
+   if(TermIsAppliedFreeVar(term) && term->args[0]->binding && follow_bind)
+   {
+      Term_p binding = term->args[0]->binding;
+      ignore_args =
+         TermIsLambda(binding) ? 1 : (binding->arity + (TermIsFreeVar(binding) ? 1 : 0));
+      DerefType d = DEREF_ONCE;
+      term = TermDeref(term, &d);
+   }
+
+   if(TermIsFreeVar(term))
+   {
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else
+   {
+      t = TermTopCopyWithoutArgs(term); /* This is an unshared term cell at the moment */
+      t->properties    = TPIgnoreProps;
+
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[0]));
+      assert(SysDateIsCreationDate(t->rw_data.nf_date[1]));
+
+      for(i=0; i<t->arity; i++)
+      {
+         t->args[i] = TBInsertInstantiatedHO(bank, term->args[i], follow_bind && (i >= ignore_args));
+      }
+      t = tb_termtop_insert(bank, t);
+   }
+   return t;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: TBInsertInstantiated()
+//
+//    Wrapper that chooses which function to call based on the
+//    problem type.
+//
+// Global Variables: TBSupportReplace
+//
+// Side Effects    : Changes term bank
+//
+/----------------------------------------------------------------------*/
+
+__inline__ Term_p TBInsertInstantiated(TB_p bank, Term_p term)
+{
+   if(problemType == PROBLEM_HO)
+   {
+      return TBInsertInstantiatedHO(bank, term, true);
+   }
+   else
+   {
+      return TBInsertInstantiatedFO(bank, term);
+   }
+}
 
 
 /*-----------------------------------------------------------------------
@@ -692,16 +1374,23 @@ Term_p TBInsertOpt(TB_p bank, Term_p term, DerefType deref)
 
    assert(term);
 
-   term = TermDeref(term, &deref);
+   const int limit = DEREF_LIMIT(term, deref);
+   term = problemType == PROBLEM_HO && deref == DEREF_ALWAYS ?
+            WHNF_deref(term) : TermDeref(term, &deref);
 
    if(TermIsGround(term))
    {
+      assert(TermIsShared(term));
       return term;
    }
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->sort);
+      t = VarBankVarAssertAlloc(bank->vars, term->f_code, term->type);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -712,7 +1401,7 @@ Term_p TBInsertOpt(TB_p bank, Term_p term, DerefType deref)
 
       for(i=0; i<t->arity; i++)
       {
-         t->args[i] = TBInsertOpt(bank, term->args[i], deref);
+         t->args[i] = TBInsertOpt(bank, term->args[i], CONVERT_DEREF(i, limit, deref));
       }
       t = tb_termtop_insert(bank, t);
    }
@@ -747,9 +1436,14 @@ Term_p  TBInsertDisjoint(TB_p bank, Term_p term)
       return term;
    }
 
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
-      t = VarBankVarAssertAlloc(bank->vars, term->f_code+1, term->sort);
+      t = VarBankGetAltVar(bank->vars, term);
+      // t = VarBankVarAssertAlloc(bank->vars, term->f_code+1, term->sort);
+   }
+   else if (TermIsDBVar(term))
+   {
+      t = TBRequestDBVar(bank, term->type, term->f_code);
    }
    else
    {
@@ -801,11 +1495,11 @@ Term_p TBTermTopInsert(TB_p bank, Term_p t)
 //
 /----------------------------------------------------------------------*/
 
-Term_p TBAllocNewSkolem(TB_p bank, PStack_p variables, SortType sort)
+Term_p TBAllocNewSkolem(TB_p bank, PStack_p variables, Type_p ret_type)
 {
    Term_p handle, res;
 
-   handle = TermAllocNewSkolem(bank->sig, variables, sort);
+   handle = TermAllocNewSkolem(bank->sig, variables, ret_type);
    res = TBInsert(bank, handle, DEREF_NEVER);
    TermFree(handle);
 
@@ -827,9 +1521,13 @@ Term_p TBAllocNewSkolem(TB_p bank, PStack_p variables, SortType sort)
 
 Term_p TBFind(TB_p bank, Term_p term)
 {
-   if(TermIsVar(term))
+   if(TermIsFreeVar(term))
    {
       return VarBankFCodeFind(bank->vars, term->f_code);
+   }
+   else if (TermIsDBVar(term))
+   {
+      return TBRequestDBVar(bank, term->type, term->f_code);
    }
    return TermCellStoreFind(&(bank->term_store), term);
 }
@@ -896,7 +1594,7 @@ void TBPrintTermCompact(FILE* out, TB_p bank, Term_p term)
    }
    else
    {
-      if(TermIsVar(term))
+      if(TermIsFreeVar(term))
       {
          VarPrint(out, term->f_code);
       }
@@ -908,7 +1606,7 @@ void TBPrintTermCompact(FILE* out, TB_p bank, Term_p term)
          if(!TermIsConst(term))
          {
             fputc('(',out);
-            assert(term->args && (term->arity>0));
+            assert(term->arity>0);
             TBPrintTermCompact(out, bank, term->args[0]);
             for(i=1;i<term->arity;i++)
             {
@@ -946,7 +1644,6 @@ void TBPrintTerm(FILE* out, TB_p bank, Term_p term, bool fullterms)
       TBPrintTermCompact(out, bank, term);
    }
 }
-
 
 
 /*-----------------------------------------------------------------------
@@ -1011,172 +1708,231 @@ Term_p TBTermParseReal(Scanner_p in, TB_p bank, bool check_symb_prop)
    Term_p        handle;
    DStr_p        id;
    FuncSymbType  id_type;
-   DStr_p        source_name, errpos;
-   SortType      sort;
+   DStr_p        source_name;
+   Type_p        type;
    long          line, column;
-   StreamType    type;
+   StreamType    type_stream;
 
    source_name = DStrGetRef(AktToken(in)->source);
-   type        = AktToken(in)->stream_type;
+   type_stream = AktToken(in)->stream_type;
    line = AktToken(in)->line;
    column = AktToken(in)->column;
 
-   /* Test for abbreviation */
-   if(TestInpTok(in, Mult))
+   /* Normal term stuff, bloated because of the nonsensical SETHEO
+      syntax */
+
+   if(SigSupportLists && TestInpTok(in, OpenSquare))
    {
-      long           abbrev;
-      TermProperties properties = TPIgnoreProps;
-
-      NextToken(in);
-      abbrev = ParseInt(in);
-
-      if(TestInpTok(in, Colon|Slash))
-      { /* This _defines_ the abbrev! */
-         if(PDArrayElementP(bank->ext_index, abbrev))
-         {
-            /* Error: Abbreviation defined twice */
-            errpos = DStrAlloc();
-            DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-            DStrAppendStr(errpos, "Abbreviation *");
-            DStrAppendInt(errpos, abbrev);
-            DStrAppendStr(errpos, " already defined");
-            Error(DStrView(errpos), SYNTAX_ERROR);
-            DStrFree(errpos);
-         }
-         if(TestInpTok(in, Slash))
-         {
-            NextToken(in);
-            properties = ParseInt(in);
-         }
-         NextToken(in);
-         handle = TBTermParseReal(in, bank, check_symb_prop); /* Elegant, aint it? */
-
-         if(properties)
-         {
-            TBRefSetProp(bank, &handle, properties);
-         }
-         /* printf("# Term %ld = %ld\n", abbrev, handle->entry_no); */
-         PDArrayAssignP(bank->ext_index, abbrev, handle);
-      }
-      else
-      { /* This references the abbrev */
-
-         handle = PDArrayElementP(bank->ext_index, abbrev);
-         if(!handle)
-         {
-            /* Error: Undefined abbrev */
-            errpos = DStrAlloc();
-            DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-            DStrAppendStr(errpos, "Abbreviation *");
-            DStrAppendInt(errpos, abbrev);
-            DStrAppendStr(errpos, " undefined");
-            Error(DStrView(errpos), SYNTAX_ERROR);
-            DStrFree(errpos);
-         }
-      }
+      handle =  tb_parse_cons_list(in, bank, check_symb_prop);
    }
    else
    {
-      /* Normal term stuff, bloated because of the nonsensical SETHEO
-         syntax */
+      id = DStrAlloc();
 
-      if(SigSupportLists && TestInpTok(in, OpenSquare))
+      if(TestInpTok(in, LetToken))
       {
-         handle =  tb_parse_cons_list(in, bank, check_symb_prop);
+         handle = ParseLet(in, bank);
+      }
+      else if(TestInpTok(in, IteToken))
+      {
+         handle = ParseIte(in, bank);
+      }
+      else if((id_type=TermParseOperator(in, id))==FSIdentVar)
+      {
+         /* A variable may be annotated with a sort */
+         if(TestInpTok(in, Colon))
+         {
+            AcceptInpTok(in, Colon);
+            type = TypeBankParseType(in, bank->sig->type_bank);
+            handle = VarBankExtNameAssertAllocSort(bank->vars,
+                                                   DStrView(id), type);
+         }
+         else
+         {
+            handle = VarBankExtNameAssertAlloc(bank->vars, DStrView(id));
+         }
       }
       else
       {
-         id = DStrAlloc();
+         handle = NULL;
 
-         if((id_type=TermParseOperator(in, id))==FSIdentVar)
+         if(TestInpTok(in, OpenBracket))
          {
-            /* A variable may be annotated with a sort */
-            if(TestInpTok(in, Colon))
+            if((id_type == FSIdentInt)
+               &&(bank->sig->distinct_props & FPIsInteger))
             {
-               AcceptInpTok(in, Colon);
-               sort = SortParseTSTP(in, bank->sig->sort_table);
-               handle = VarBankExtNameAssertAllocSort(bank->vars,
-                                                      DStrView(id), sort);
+               AktTokenError(in,
+                             "Number cannot have argument list "
+                             "(consider --free-numbers)",
+                             false);
             }
-            else
+            if((id_type == FSIdentFloat)
+               &&(bank->sig->distinct_props & FPIsFloat))
             {
-               handle = VarBankExtNameAssertAlloc(bank->vars, DStrView(id));
+               AktTokenError(in,
+                             "Floating point number cannot have argument list "
+                             "(consider --free-numbers)",
+                             false);
             }
+            if((id_type == FSIdentRational)
+               &&(bank->sig->distinct_props & FPIsRational))
+            {
+               AktTokenError(in,
+                             "Rational number cannot have argument list "
+                             "(consider --free-numbers)",
+                             false);
+            }
+            if((id_type == FSIdentObject)
+               &&(bank->sig->distinct_props & FPIsObject))
+            {
+               AktTokenError(in,
+                             "Object cannot have argument list "
+                             "(consider --free-objects)",
+                             false);
+            }
+
+            // in TFX all symbols must be declared beforehand
+            // thus, if we have a formula at the argument, symbol with name
+            // id already has a type declared with $o in appropriate places
+            FunCode sym_code = SigFindFCode(bank->sig, DStrView(id));
+            Type_p  sym_type = sym_code ? SigGetType(bank->sig, sym_code) : NULL;
+
+            handle = tb_term_parse_arglist(in, bank,
+                                           check_symb_prop, sym_type);
          }
          else
          {
             handle = TermDefaultCellAlloc();
-
-            if(TestInpTok(in, OpenBracket))
-            {
-               if((id_type == FSIdentInt)
-                  &&(bank->sig->distinct_props & FPIsInteger))
-               {
-                  AktTokenError(in,
-                                "Number cannot have argument list "
-                                "(consider --free-numbers)",
-                                false);
-               }
-               if((id_type == FSIdentFloat)
-                  &&(bank->sig->distinct_props & FPIsFloat))
-               {
-                  AktTokenError(in,
-                                "Floating point number cannot have argument list "
-                                "(consider --free-numbers)",
-                                false);
-               }
-               if((id_type == FSIdentRational)
-                  &&(bank->sig->distinct_props & FPIsRational))
-               {
-                  AktTokenError(in,
-                                "Rational number cannot have argument list "
-                                "(consider --free-numbers)",
-                                false);
-               }
-               if((id_type == FSIdentObject)
-                  &&(bank->sig->distinct_props & FPIsObject))
-               {
-                  AktTokenError(in,
-                                "Object cannot have argument list "
-                                "(consider --free-objects)",
-                                false);
-               }
-
-               handle->arity = tb_term_parse_arglist(in, &(handle->args),
-                                                     bank, check_symb_prop);
-            }
-            else
-            {
-               handle->arity = 0;
-            }
-            handle->f_code = TermSigInsert(bank->sig, DStrView(id),
-                                           handle->arity, false, id_type);
-            if(!handle->f_code)
-            {
-               errpos = DStrAlloc();
-               DStrAppendStr(errpos, PosRep(type, source_name, line, column));
-               DStrAppendStr(errpos, DStrView(id));
-               DStrAppendStr(errpos, " used with arity ");
-               DStrAppendInt(errpos, (long)handle->arity);
-               DStrAppendStr(errpos, ", but registered with arity ");
-               DStrAppendInt(errpos,
-                             (long)(bank->sig)->
-                             f_info[SigFindFCode(bank->sig, DStrView(id))].arity);
-               Error(DStrView(errpos), SYNTAX_ERROR);
-               DStrFree(errpos);
-            }
-            handle = tb_termtop_insert(bank, handle);
+            handle->arity = 0;
          }
-         DStrFree(id);
+         handle->f_code = TermSigInsert(bank->sig, DStrView(id),
+                                        handle->arity, false, id_type);
+         if(!handle->f_code)
+         {
+            Error("%s %s used with arity %d but registered with arity %d",
+                  TYPE_ERROR,
+                  PosRep(type_stream, source_name, line, column),
+                  DStrView(id),
+                  handle->arity,
+                  SigFindArity(bank->sig, SigFindFCode(bank->sig, DStrView(id))));
+         }
+         handle = tb_termtop_insert(bank, handle);
       }
+      DStrFree(id);
    }
    DStrReleaseRef(source_name);
 
    return handle;
 }
 
+/*-----------------------------------------------------------------------
+//
+// Function: TBTermParseSimple()
+//
+//   Parses terms without giving any special semantics to symbols.
+//   Input variant of TermPrintSimple().
+//
+// Global Variables: -
+//
+// Side Effects    : Input, memory operations, changes termbank.
+//
+/----------------------------------------------------------------------*/
 
+Term_p TBTermParseSimple(Scanner_p in, TB_p bank)
+{
+   Term_p        handle;
+   DStr_p        id;
+   FuncSymbType  id_type;
+   DStr_p        source_name;
+   Type_p        type;
+   long          line, column;
+   StreamType    type_stream;
 
+   source_name = DStrGetRef(AktToken(in)->source);
+   type_stream = AktToken(in)->stream_type;
+   line = AktToken(in)->line;
+   column = AktToken(in)->column;
+
+   /* Normal term stuff, bloated because of the nonsensical SETHEO
+      syntax */
+   id = DStrAlloc();
+
+   if((id_type=TermParseOperator(in, id))==FSIdentVar)
+   {
+      /* A variable may be annotated with a sort */
+      if(TestInpTok(in, Colon))
+      {
+         AcceptInpTok(in, Colon);
+         type = TypeBankParseType(in, bank->sig->type_bank);
+         handle = VarBankExtNameAssertAllocSort(bank->vars,
+                                                DStrView(id), type);
+      }
+      else
+      {
+         handle = VarBankExtNameAssertAlloc(bank->vars, DStrView(id));
+      }
+   }
+   else
+   {
+      if(TestInpTok(in, OpenBracket))
+      {
+         AcceptInpTok(in, OpenBracket);
+         if(TestInpTok(in, CloseBracket))
+         {
+            NextToken(in);
+            handle = TermDefaultCellAlloc();
+         }
+         else
+         {
+            PStack_p args = PStackAlloc();
+            int i=0;
+
+            PStackPushP(args, TBTermParseSimple(in, bank));
+            i++;
+
+            while(TestInpTok(in, Comma))
+            {
+               NextToken(in);
+               PStackPushP(args, TBTermParseSimple(in, bank));
+               i++;
+            }
+
+            AcceptInpTok(in, CloseBracket);
+            int arity = PStackGetSP(args);
+            handle = TermDefaultCellArityAlloc(arity);
+
+            for(i=0;i<arity;i++)
+            {
+               handle->args[i] = PStackElementP(args,i);
+            }
+
+            PStackFree(args);
+         }
+      }
+      else
+      {
+         handle = TermDefaultCellAlloc();
+         handle->arity = 0;
+      }
+      handle->f_code = TermSigInsert(bank->sig, DStrView(id),
+                                       handle->arity, false, id_type);
+      if(!handle->f_code)
+      {
+         Error("%s %s used with arity %d but registered with arity %d",
+               TYPE_ERROR,
+               PosRep(type_stream, source_name, line, column),
+               DStrView(id),
+               handle->arity,
+               SigFindArity(bank->sig, SigFindFCode(bank->sig, DStrView(id))));
+
+      }
+      handle = tb_termtop_insert(bank, handle);
+   }
+   DStrFree(id);
+   DStrReleaseRef(source_name);
+
+   return handle;
+}
 
 /*-----------------------------------------------------------------------
 //
@@ -1195,10 +1951,10 @@ void TBRefSetProp(TB_p bank, TermRef ref, TermProperties prop)
 {
    Term_p term, new;
 
-   assert(!TermIsVar(*ref));
+   assert(!TermIsAnyVar(*ref));
 
    term = *ref;
-   if(TermCellQueryProp(term, prop)||TermIsVar(term))
+   if(TermCellQueryProp(term, prop)||TermIsAnyVar(term))
    {
       return;
    }
@@ -1230,7 +1986,7 @@ void TBRefDelProp(TB_p bank, TermRef ref, TermProperties prop)
    Term_p term, new;
 
    term = *ref;
-   if(!TermCellIsAnyPropSet(term, prop)||TermIsVar(term))
+   if(!TermCellIsAnyPropSet(term, prop)||TermIsAnyVar(term))
    {
       return;
    }
@@ -1315,6 +2071,11 @@ void TBGCMarkTerm(TB_p bank, Term_p term)
          {
             PStackPushP(stack, TermRWReplaceField(term));
          }
+
+         if(TermIsAppliedFreeVar(term) && TermGetCache(term))
+         {
+            PStackPushP(stack, TermGetCache(term));
+         }
       }
    }
    PStackFree(stack);
@@ -1337,17 +2098,23 @@ void TBGCMarkTerm(TB_p bank, Term_p term)
 
 long TBGCSweep(TB_p bank)
 {
-   long recovered = 0;
+   long recovered = 0, i;
+   Term_p t;
 
    assert(bank);
    assert(!TermIsRewritten(bank->true_term));
    TBGCMarkTerm(bank, bank->true_term);
    TBGCMarkTerm(bank, bank->false_term);
-   if(bank->min_term)
-   {
-      TBGCMarkTerm(bank, bank->min_term);
-   }
 
+   for(i=0; i< bank->min_terms->size; i++)
+   {
+      t = PDArrayElementP(bank->min_terms, i);
+
+      if(t)
+      {
+         TBGCMarkTerm(bank, t);
+      }
+   }
    VERBOUT("Garbage collection started.\n");
    recovered = TermCellStoreGCSweep(&(bank->term_store),
                                     bank->garbage_state);
@@ -1357,13 +2124,13 @@ long TBGCSweep(TB_p bank)
    if(OutputLevel)
    {
       fprintf(GlobalOut,
-              "# Garbage collection reclaimed %ld unused term cells.\n",
+              COMCHAR" Garbage collection reclaimed %ld unused term cells.\n",
               recovered);
    }
 #endif
    bank->garbage_state =
       bank->garbage_state?TPIgnoreProps:TPGarbageFlag;
-
+   bank->recovered+=recovered;
    return recovered;
 }
 
@@ -1406,12 +2173,17 @@ Term_p TBCreateConstTerm(TB_p bank, FunCode fconst)
 
 Term_p TBCreateMinTerm(TB_p bank, FunCode min_const)
 {
-   if(!bank->min_term)
+   Type_p type = SigGetType(bank->sig, min_const);
+   assert(type);
+   Term_p t = PDArrayElementP(bank->min_terms, type->type_uid);
+
+   if(!t)
    {
-      bank->min_term = TBCreateConstTerm(bank, min_const);
+      t = TBCreateConstTerm(bank, min_const);
+      assert(t->type);
+      PDArrayAssignP(bank->min_terms, type->type_uid, t);
    }
-   assert(bank->min_term->f_code == min_const);
-   return bank->min_term;
+   return t;
 }
 
 
@@ -1450,21 +2222,34 @@ long TBTermCollectSubterms(Term_p term, PStack_p collector)
    return res;
 }
 
-//YAN:
-Term_p TBFindRec(TB_p bank, Term_p term)
+/*-----------------------------------------------------------------------
+//
+// Function: TBFindRepr()
+//
+//   Find the representation of a term from another (or none) bank in
+//   this bank.
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+Term_p TBFindRepr(TB_p bank, Term_p term)
 {
    int i;
    Term_p work;
    Term_p repr;
-   
-   if(TermIsVar(term) || TermIsConst(term)) {
+
+   if (TermIsAnyVar(term) || TermIsConst(term))
+   {
       return TBFind(bank, term);
    }
 
    work = TermTopCopy(term);
-   for (i=0; i<work->arity; i++) 
+   for (i=0; i<work->arity; i++)
    {
-      work->args[i] = TBFindRec(bank, term->args[i]);
+      work->args[i] = TBFindRepr(bank, term->args[i]);
    }
    repr = TBFind(bank, work);
    TermTopFree(work);
@@ -1485,12 +2270,12 @@ Term_p TBFindRec(TB_p bank, Term_p term)
 //
 /----------------------------------------------------------------------*/
 
-Term_p TBGetFirstConstTerm(TB_p bank, SortType sort)
+Term_p TBGetFirstConstTerm(TB_p bank, Type_p type)
 {
    PStack_p cand_stack = PStackAlloc();
    Term_p   res = NULL;
 
-   SigCollectSortConsts(bank->sig, sort, cand_stack);
+   SigCollectSortConsts(bank->sig, type, cand_stack);
    if(!PStackEmpty(cand_stack))
    {
       res = TBCreateConstTerm(bank, PStackElementInt(cand_stack, 0));
@@ -1506,7 +2291,7 @@ Term_p TBGetFirstConstTerm(TB_p bank, SortType sort)
 //   Find the best (according to is_better) constant of the give sort,
 //   and return a shared term with this constant. If no suitable
 //   constant exists, returns NULL. conj_dist_array contains number of
-//   occurances for each symbol in conjecture clauses, dist_array the
+//   occurrences for each symbol in conjecture clauses, dist_array the
 //   same for all clauses.
 //
 // Global Variables: -
@@ -1515,7 +2300,7 @@ Term_p TBGetFirstConstTerm(TB_p bank, SortType sort)
 //
 /----------------------------------------------------------------------*/
 
-Term_p TBGetFreqConstTerm(TB_p terms, SortType sort,
+Term_p TBGetFreqConstTerm(TB_p terms, Type_p type,
                           long* conj_dist_array,
                           long* dist_array, FunConstCmpFunType is_better)
 {
@@ -1525,7 +2310,7 @@ Term_p TBGetFreqConstTerm(TB_p terms, SortType sort,
    FunCode f = 0, cand;
 
    PStack_p candidates = PStackAlloc();
-   cand_no = SigCollectSortConsts(terms->sig, sort, candidates);
+   cand_no = SigCollectSortConsts(terms->sig, type, candidates);
 
    if(cand_no)
    {
@@ -1544,7 +2329,218 @@ Term_p TBGetFreqConstTerm(TB_p terms, SortType sort,
    PStackFree(candidates);
    return res;
 }
+/*-----------------------------------------------------------------------
+//
+// Function: TermMap()
+//
+//   Applies the function f to term t to obtain t'. If t' != t,
+//   it continues mapping t'. Else, it recursively applies f to
+//   arguments of t. Result term is guaranteed to be shared.
+//   Term mapper must also return shared term of the same type
+//   as the original one. IMPORTANT: If f returns NULL this signifies
+//   that recursion should stop and the term is unaltered: this is used
+//   to painlessly implement optimizations.
+//
+// Global Variables: -
+//
+// Side Effects    : Memory operations
+//
+/----------------------------------------------------------------------*/
 
+Term_p TermMap(TB_p bank, Term_p t, TermMapper f)
+{
+   assert(t);
+   Term_p s = f(bank, t);
+   assert(!s || (TermIsShared(s) && s->type == t->type));
+
+   if(!s)
+   {
+      s = t;
+   }
+   else if (s!=t)
+   {
+      s = TermMap(bank, s, f);
+   }
+   else
+   {
+      bool changed = false;
+      s = TermTopCopyWithoutArgs(t);
+      for(int i=0; i < t->arity; i++)
+      {
+         s->args[i] = TermMap(bank, t->args[i], f);
+         assert(TermIsShared(s->args[i]) && s->args[i]->type == t->args[i]->type);
+         changed = changed || (s->args[i] != t->args[i]);
+      }
+
+      if(changed)
+      {
+         s = TBTermTopInsert(bank, s);
+      }
+      else
+      {
+         TermTopFree(s);
+         s = t;
+      }
+   }
+   return s;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: ParseLet()
+//
+//   Parses let according to the TPTP description:
+//    http://ceur-ws.org/Vol-2162/paper-07.pdf. If top_level is true,
+//   let appears at the formula level and its body must be Bool.
+//   Otherwise, its body is parsed as a non-Bool.
+//
+// Global Variables: -
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+Term_p ParseLet(Scanner_p in, TB_p bank)
+{
+   AcceptInpTok(in, LetToken);
+   AcceptInpTok(in, OpenBracket);
+
+   PStack_p type_decls = PStackAlloc();
+   /* parsing type declarations */
+   if(TestInpTok(in, OpenSquare))
+   {
+      AcceptInpTok(in, OpenSquare);
+      parse_let_typedecl(in, bank, type_decls);
+      while(TestInpTok(in, Comma))
+      {
+         AcceptInpTok(in, Comma);
+         parse_let_typedecl(in, bank, type_decls);
+      }
+      AcceptInpTok(in, CloseSquare);
+   }
+   else
+   {
+      parse_let_typedecl(in, bank, type_decls);
+   }
+
+   AcceptInpTok(in, Comma);
+
+   /* parsing symbol definitions */
+   PStack_p definitions = PStackAlloc();
+   if(TestInpTok(in, OpenSquare))
+   {
+      AcceptInpTok(in, OpenSquare);
+      PStackPushP(definitions, parse_let_sym_def(in, bank, type_decls));
+      while(TestInpTok(in, Comma))
+      {
+         AcceptInpTok(in, Comma);
+         PStackPushP(definitions, parse_let_sym_def(in, bank, type_decls));
+      }
+      AcceptInpTok(in, CloseSquare);
+   }
+   else
+   {
+      PStackPushP(definitions, parse_let_sym_def(in, bank, type_decls));
+   }
+
+   AcceptInpTok(in, Comma);
+
+   SigEnterLetScope(bank->sig, type_decls);
+   Term_p body = TFormulaTSTPParse(in, bank);
+   SigExitLetScope(bank->sig);
+
+   Term_p let_term = make_let(bank, definitions, body);
+
+   while(!(PStackEmpty(type_decls)))
+   {
+      UNUSED(PStackPopP(type_decls));
+      DStrFree(PStackPopP(type_decls));
+   }
+   AcceptInpTok(in, CloseBracket);
+
+   PStackFree(type_decls);
+   PStackFree(definitions);
+
+   return let_term;
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: ParseIte()
+//
+//   Parses ite according to the TPTP description:
+//    http://ceur-ws.org/Vol-2162/paper-07.pdf. If top_level is true,
+//   ite appears at the formula level and its body must be Bool.
+//   Otherwise, its body is parsed as a non-Bool.
+//
+// Global Variables: -
+//
+// Side Effects    :
+//
+/----------------------------------------------------------------------*/
+
+Term_p ParseIte(Scanner_p in, TB_p bank)
+{
+   AcceptInpTok(in, IteToken);
+   AcceptInpTok(in, OpenBracket);
+   Term_p cond = TFormulaTSTPParse(in, bank);
+   AcceptInpTok(in, Comma);
+   Term_p if_true = TFormulaTSTPParse(in, bank);
+   AcceptInpTok(in, Comma);
+   Term_p if_false = TFormulaTSTPParse(in, bank);
+   AcceptInpTok(in, CloseBracket);
+
+   Term_p res = TermTopAlloc(SIG_ITE_CODE, 3);
+   res->args[0] = cond;
+   res->args[1] = if_true;
+   res->args[2] = if_false;
+
+   TermAssertSameSort(bank->sig, cond, bank->true_term);
+   TermAssertSameSort(bank->sig, if_true, if_false);
+
+   res->type = if_true->type;
+   return TBTermTopInsert(bank, res);
+}
+
+/*-----------------------------------------------------------------------
+//
+// Function: NormalizePatternAppVar()
+//
+//   Tries to normalize applied variable so that all of its arguments
+//   are (?!?)
+//
+// Global Variables: -
+//
+// Side Effects    : -
+//
+/----------------------------------------------------------------------*/
+
+Term_p NormalizePatternAppVar(TB_p bank, Term_p s)
+{
+   if(TermIsFreeVar(s))
+   {
+      return s;
+   }
+
+   assert(TermIsAppliedFreeVar(s));
+   assert(bank);
+
+   s = LambdaEtaReduceDB(bank, s);
+   bool all_dbs = true;
+   for(long i=1; i<s->arity && all_dbs; i++)
+   {
+      all_dbs = TermIsDBVar(s->args[i]);
+   }
+
+   if(all_dbs && TermArrayNoDuplicates(s->args, s->arity))
+   {
+      return s;
+   }
+   else
+   {
+      return NULL;
+   }
+}
 
 
 /*---------------------------------------------------------------------*/

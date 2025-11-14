@@ -100,6 +100,7 @@ OptCell opts[] =
 };
 
 char   *outname   = NULL;
+bool   app_encode = false;
 
 /*---------------------------------------------------------------------*/
 /*                      Forward Declarations                           */
@@ -139,12 +140,12 @@ int main(int argc, char* argv[])
 
    for(i=0; state->argv[i]; i++)
    {
-      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL);
+      in = CreateScanner(StreamTypeFile, state->argv[i], true, NULL,true);
       ScannerSetFormat(in, TSTPFormat);
       CSSCPALoop(in, procstate);
       DestroyScanner(in);
    }
-   fprintf(GlobalOut, "\n# Resulting clause set:\n");
+   fprintf(GlobalOut, "\n"COMCHAR" Resulting clause set:\n");
    ClauseSetTSTPPrint(GlobalOut, procstate->pos_units, true);
    ClauseSetTSTPPrint(GlobalOut, procstate->neg_units, true);
    ClauseSetTSTPPrint(GlobalOut, procstate->non_units, true);

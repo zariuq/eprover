@@ -1,25 +1,22 @@
 /*-----------------------------------------------------------------------
 
-File  : ekb_create.c
+  File  : ekb_create.c
 
-Author: Stephan Schulz
+  Author: Stephan Schulz
 
-Contents
+  Contents
 
   Create a new, empty knowledge base for E.
 
-  Copyright 1998, 1999 by the author.
+  Copyright 1998, 1999, 2024 by the author.
   This code is released under the GNU General Public Licence and
   the GNU Lesser General Public License.
   See the file COPYING in the main E directory for details..
   Run "eprover -h" for contact information.
 
-Changes
+  Created: Fri Jul 23 17:46:15 MET DST 1999
 
-<1> Fri Jul 23 17:46:15 MET DST 1999
-    New
-
------------------------------------------------------------------------*/
+  -----------------------------------------------------------------------*/
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -44,6 +41,8 @@ typedef enum
    OPT_NEG_PROP,
    OPT_SELECT_EVAL
 }OptionCodes;
+
+ProblemType problemType  = PROBLEM_NOT_INIT;
 
 
 
@@ -119,7 +118,7 @@ int main(int argc, char* argv[])
    if(state->argc > 1)
    {
       Error("Only one non-option argument (name of the knowledge base)"
-       " expexted", USAGE_ERROR);
+       " expected", USAGE_ERROR);
    }
    if(state->argc == 1)
    {
@@ -134,14 +133,10 @@ int main(int argc, char* argv[])
 
    if(mkdir(basename,S_IRWXU|S_IRWXG))
    {
-      DStr_p errpos = DStrAlloc();
       TmpErrno = errno;
-
-      DStrAppendStr(errpos, "Cannot create base directory '");
-      DStrAppendStr(errpos, basename);
-      DStrAppendStr(errpos, "'");
-      SysError(DStrView(errpos), FILE_ERROR);
-      DStrFree(errpos);
+      SysError("Cannot create base directory '%s'",
+               SYNTAX_ERROR,
+               basename);
    }
    VERBOUT("...successful.\nCreating files...\n");
 
@@ -156,32 +151,28 @@ int main(int argc, char* argv[])
 
    out = OutOpen(KBFileName(name, basename, "signature"));
    fprintf(out,
-      "# Special function symbols that are not generalized.\n"
-      "# You need to hand-hack this at the moment.\n");
+           COMCHAR" Special function symbols that are not generalized.\n"
+           COMCHAR" You need to hand-hack this at the moment.\n");
    OutClose(out);
 
    out = OutOpen(KBFileName(name, basename, "problems"));
    fprintf(out,
-      "# Example names and features. \n");
+           COMCHAR" Example names and features. \n");
    OutClose(out);
 
    out = OutOpen(KBFileName(name, basename, "clausepatterns"));
    fprintf(out,
-      "# Individual annotated patterns. \n");
+           COMCHAR" Individual annotated patterns. \n");
    OutClose(out);
 
    VERBOUT("...done.\nCreating subdirectory FILES...\n");
 
    if(mkdir(KBFileName(name, basename, "FILES"), S_IRWXU|S_IRWXG))
    {
-      DStr_p errpos = DStrAlloc();
+      SysError("Cannot create base directory '%s'",
+               FILE_ERROR,
+               basename);
       TmpErrno = errno;
-
-      DStrAppendStr(errpos, "Cannot create base directory '");
-      DStrAppendStr(errpos, DStrView(name));
-      DStrAppendStr(errpos, "'");
-      SysError(DStrView(errpos), FILE_ERROR);
-      DStrFree(errpos);
    }
    VERBOUT("...done.\nNew knowledge base complete.\n");
 
@@ -193,7 +184,6 @@ int main(int argc, char* argv[])
    MemFlushFreeList();
    MemDebugPrintStats(stdout);
 #endif
-
    return 0;
 }
 
@@ -262,45 +252,10 @@ Usage: " NAME " [options] [<name>]\n\
 \n\
 Create an empty knowledge base with name <name> for E.\n\n");
    PrintOptions(stdout, opts, "Options\n\n");
-   fprintf(out, "\n\
-Copyright (C) 1999-2004 by Stephan Schulz, " STS_MAIL "\n\
-\n\
-This program is a part of the support structure for the E equational\n\
-theorem prover. You can find the latest version of the E distribution\n\
-as well as additional information at\n\
-" E_URL "\
-\n\n\
-This program is free software; you can redistribute it and/or modify\n\
-it under the terms of the GNU General Public License as published by\n\
-the Free Software Foundation; either version 2 of the License, or\n\
-(at your option) any later version.\n\
-\n\
-This program is distributed in the hope that it will be useful,\n\
-but WITHOUT ANY WARRANTY; without even the implied warranty of\n\
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\n\
-GNU General Public License for more details.\n\
-\n\
-You should have received a copy of the GNU General Public License\n\
-along with this program (it should be contained in the top level\n\
-directory of the distribution in the file COPYING); if not, write to\n\
-the Free Software Foundation, Inc., 59 Temple Place, Suite 330,\n\
-Boston, MA  02111-1307 USA\n\
-\n\
-The original copyright holder can be contacted as\n\
-\n\
-Stephan Schulz\n\
-Technische Universitaet Muenchen\n\
-Fakultaet fuer Informatik\n\
-Arcisstrasse 20\n\
-D-80290 Muenchen\n\
-Germany\n\
-");
-
+   fprintf(out, "\n\n" E_FOOTER);
 }
 
 
 /*---------------------------------------------------------------------*/
 /*                        End of File                                  */
 /*---------------------------------------------------------------------*/
-
-
